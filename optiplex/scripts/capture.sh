@@ -6,9 +6,11 @@
 # dispatch_agent.py handles archiving + DB insert after each close.
 #
 # 2026-12-07 (Aria): tuned for WQCF320 Harrison Fire Dispatch —
-# FMN mode with 664 Hz DPL tail. rtl_fm does NOT decode DPL, so
-# the tone leaks through and was tripping the sox silence gate on
-# noise. Fix: ffmpeg notch at 664 Hz + tighter sox thresholds.
+# FMN mode. Live listening session identified a persistent
+# high-pitched tone at ~1687 Hz that dominated audio; the 664 Hz
+# DPL-tail notch was the wrong target. Final notch: 1687 Hz,
+# 60 Hz wide. Gain 3.0 dB confirmed by ear. Silence gate tuned
+# to stop firing on noise (was flooding spool with 0.5s files).
 # All tuning values set via environment variables (see unit file).
 # ============================================================
 
@@ -17,8 +19,9 @@ SAMPLE_RATE="${RTL_SAMPLE_RATE:-170k}"
 GAIN="${RTL_GAIN:-3.0}"
 PPM="${RTL_PPM:-0}"
 
-# Notch the 664 Hz DPL tone out before the silence gate (Aria tuning 2026-12-07)
-NOTCH_F="${RTL_NOTCH_F:-664}"
+# Notch the persistent 1687 Hz tone (Aria tuning session 2026-12-07)
+NOTCH_F="${RTL_NOTCH_F:-1687}"
+NOTCH_W="${RTL_NOTCH_W:-60}"
 
 # Silence gate — tuned for FMN dispatch (was 0.5s/22%, fired constantly on noise)
 SOX_SILENCE_ABOVE_DUR="${SOX_SILENCE_ABOVE_DUR:-0.5}"
@@ -38,7 +41,7 @@ cleanup() {
 }
 trap cleanup SIGTERM SIGINT
 
-echo "[capture] Starting capture on $FREQ (gain=$GAIN, ppm=$PPM, notch=${NOTCH_F}Hz)"
+echo "[capture] Starting capture on $FREQ (gain=$GAIN, ppm=$PPM, notch=${NOTCH_F}Hz w=${NOTCH_W}Hz)"
 
 rtl_fm \
     -f "$FREQ" \
@@ -51,7 +54,7 @@ rtl_fm \
     2>/dev/null | \
 ffmpeg -hide_banner -loglevel error \
     -f s16le -ar "$SAMPLE_RATE" -ac 1 -i pipe:0 \
-    -af "highpass=f=400,lowpass=f=3500,volume=40,equalizer=f=${NOTCH_F}:width_type=o:width=0.5:g=-30" \
+    -af "highpass=f=400,lowpass=f=3500,volume=40,equalizer=f=${NOTCH_F}:width_type=h:width=${NOTCH_W}:g=-30" \
     -f s16le pipe:1 2>/dev/null | \
 sox -t raw -r "$SAMPLE_RATE" -e signed -b 16 -c 1 - \
     --no-show-progress \
