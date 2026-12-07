@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """
 whisper_daemon.py — HarrisonFD Whisper transcription daemon
-Runs on media server.
+Runs on the OptiPlex (all-in-one local mode, 2026-12-07 retrofit).
 
 Watches DISPATCH_WATCH_ROOT recursively for new WAV files (inotify).
 For each new WAV:
   1. Transcribes with Whisper
-  2. UPDATEs the transmissions row (capture node already INSERTed it)
+  2. UPDATEs the transmissions row (agent already INSERTed it)
   3. POSTs to LLM service for priority scoring and keyword scan
+
+Local-mode change: the agent archives WAVs immediately, so the daemon
+also scans for DB rows whose transcript is still NULL on startup and
+every SCAN_INTERVAL seconds — no more missed-file race.
 
 All configuration via environment variables — see .env.example
 """
@@ -28,6 +32,7 @@ import inotify.constants
 # ── Config ───────────────────────────────────────────────────────────────────
 WATCH_ROOT    = Path(os.environ.get("DISPATCH_WATCH_ROOT",   "/data/dispatch"))
 WHISPER_MODEL = os.environ.get("DISPATCH_WHISPER_MODEL",     "base.en")
+SCAN_INTERVAL = int(os.environ.get("DISPATCH_SCAN_INTERVAL", "30"))
 
 DB_HOST = os.environ.get("PGHOST",     "localhost")
 DB_PORT = int(os.environ.get("PGPORT", 5432))
@@ -124,7 +129,33 @@ def process_wav(model, conn, wav_path: Path):
     if tx_id:
         trigger_llm(tx_id, transcript, str(wav_path))
     else:
-        log.error(f"Could not find DB row for {wav_path.name} — transcript not saved")
+        log.warning(
+            f"No DB row for {wav_path.name} — transcript held in memory; "
+            "startup/periodic rescan will not recover it if the row never appears"
+        )
+
+
+def scan_untranscribed(conn):
+    """Transcribe any DB rows with transcript IS NULL whose file exists."""
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """SELECT id, wav_path FROM transmissions
+                   WHERE transcript IS NULL AND analyzed = FALSE
+                   ORDER BY id LIMIT 50"""
+            )
+            rows = cur.fetchall()
+    except Exception as e:
+        log.warning(f"Rescan query failed: {e}")
+        return
+
+    for tx_id, wav_path in rows:
+        path = Path(wav_path)
+        if not path.exists():
+            log.warning(f"Rescan: missing file for tx#{tx_id}: {wav_path}")
+            continue
+        log.info(f"Rescan: transcribing tx#{tx_id} {path.name}")
+        process_wav(model, conn, path)
 
 
 def main():
@@ -147,7 +178,11 @@ def main():
     )
     log.info(f"Watching {WATCH_ROOT} recursively …")
 
+    last_scan = 0.0
     try:
+        scan_untranscribed(conn)
+        last_scan = time.monotonic()
+
         for event in notifier.event_gen(yield_nones=False):
             (_, type_names, watch_path, filename) = event
             if "IN_CLOSE_WRITE" not in type_names: continue
@@ -166,6 +201,18 @@ def main():
                     process_wav(model, conn, wav_path)
                 except Exception as e2:
                     log.error(f"DB reconnect failed: {e2}")
+
+            if time.monotonic() - last_scan >= SCAN_INTERVAL:
+                try:
+                    scan_untranscribed(conn)
+                except psycopg2.OperationalError:
+                    log.warning("DB connection lost during scan, reconnecting …")
+                    try:
+                        conn = get_db()
+                        scan_untranscribed(conn)
+                    except Exception as e2:
+                        log.error(f"DB reconnect failed: {e2}")
+                last_scan = time.monotonic()
 
     except KeyboardInterrupt:
         log.info("Shutting down.")
