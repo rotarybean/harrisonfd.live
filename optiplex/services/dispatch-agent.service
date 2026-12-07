@@ -1,18 +1,21 @@
 [Unit]
-Description=HarrisonFD Dispatch Agent (rsync + Postgres INSERT)
-After=network.target
+Description=HarrisonFR Dispatch Agent (local archive + Postgres INSERT)
+After=network.target postgresql.service
 
 [Service]
 Type=simple
-User=YOUR_USERNAME
-Group=YOUR_USERNAME
-EnvironmentFile=/opt/dispatch/.env
+User=rotarybean
+Group=rotarybean
 ExecStart=/opt/dispatch/venv/bin/python /opt/dispatch/scripts/dispatch_agent.py
 Restart=always
 RestartSec=5
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=dispatch-agent
+
+EnvironmentFile=/opt/dispatch/.env
+Environment=SPOOL_DIR=/var/spool/dispatch
+Environment=LOCAL_BASE=/data/dispatch
 
 [Install]
 WantedBy=multi-user.target
