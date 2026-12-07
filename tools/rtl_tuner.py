@@ -46,7 +46,7 @@ DEFAULTS = {
     "sample_rate": int(os.environ.get("RTL_SAMPLE_RATE", "170000")),
     "highpass":    400,
     "lowpass":     3500,
-    "notch":       1593.75,
+    "notch":       float(os.environ.get("RTL_NOTCH_F", "1593.75")),
     "volume":      40,
     "deemp":       True,
 }
