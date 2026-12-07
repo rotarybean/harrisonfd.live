@@ -22,6 +22,7 @@ Controls:
   h / H     Highpass frequency -50 / +50 Hz
   l / L     Lowpass frequency -50 / +50 Hz
   n / N     Notch frequency -10 / +10 Hz
+  w / W     Notch width (Q) -10 / +10 Hz
   v / V     Volume -5 / +5
   s         Cycle sample rate (170k → 200k → 250k)
   d         Toggle de-emphasis
@@ -47,6 +48,7 @@ DEFAULTS = {
     "highpass":    400,
     "lowpass":     3500,
     "notch":       float(os.environ.get("RTL_NOTCH_F", "1593.75")),
+    "notch_width": float(os.environ.get("RTL_NOTCH_W", "10")),
     "volume":      40,
     "deemp":       True,
 }
@@ -71,7 +73,7 @@ def build_audio_filter():
         f"highpass=f={settings['highpass']}",
         f"lowpass=f={settings['lowpass']}",
         f"volume={settings['volume']}",
-        f"equalizer=f={settings['notch']:.2f}:width_type=o:width=0.5:g=-30",
+        f"equalizer=f={settings['notch']:.2f}:width_type=h:width={settings['notch_width']}:g=-30",
     ])
 
 
@@ -152,6 +154,7 @@ def print_status():
     print(f"  Highpass:    {settings['highpass']:>6} Hz    [h/H] -50/+50")
     print(f"  Lowpass:     {settings['lowpass']:>6} Hz    [l/L] -50/+50")
     print(f"  Notch:       {settings['notch']:>9.2f} Hz [n/N] -10/+10")
+    print(f"  Notch width: {settings['notch_width']:>9.2f} Hz [w/W] -10/+10")
     print(f"  Volume:      {settings['volume']:>6}        [v/V] -5/+5")
     print(f"  De-emphasis: {'ON' if settings['deemp'] else 'OFF':>6}        [d]   toggle")
     print("=" * 58)
@@ -181,6 +184,8 @@ def handle_key(key) -> bool:
     elif key == 'L': settings["lowpass"]      = min(8000, settings["lowpass"] + 50)
     elif key == 'n': settings["notch"]        = max(100,  settings["notch"] - 10)
     elif key == 'N': settings["notch"]       += 10
+    elif key == 'w': settings["notch_width"]  = max(2,    settings["notch_width"] - 10)
+    elif key == 'W': settings["notch_width"] += 10
     elif key == 'v': settings["volume"]       = max(1,    settings["volume"] - 5)
     elif key == 'V': settings["volume"]      += 5
     elif key == 'd': settings["deemp"]        = not settings["deemp"]
