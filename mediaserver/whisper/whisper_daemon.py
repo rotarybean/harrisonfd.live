@@ -21,6 +21,7 @@ import sys
 import time
 import wave
 import logging
+import threading
 import requests
 from pathlib import Path
 
@@ -50,6 +51,9 @@ logging.basicConfig(
     datefmt="%Y-%m-%d %H:%M:%S",
 )
 log = logging.getLogger(__name__)
+
+# Populated in main() before any thread starts using it
+MODEL = None
 
 
 def get_db():
@@ -107,7 +111,8 @@ def trigger_llm(tx_id: int, transcript: str, wav_path: str):
         log.warning(f"LLM service unreachable for tx#{tx_id}: {e}")
 
 
-def process_wav(model, conn, wav_path: Path):
+def process_wav(conn, wav_path: Path):
+    model = MODEL
     duration = get_wav_duration(wav_path)
     if duration < 0.5:
         log.info(f"Skipping very short file ({duration}s): {wav_path.name}")
@@ -130,8 +135,8 @@ def process_wav(model, conn, wav_path: Path):
         trigger_llm(tx_id, transcript, str(wav_path))
     else:
         log.warning(
-            f"No DB row for {wav_path.name} — transcript held in memory; "
-            "startup/periodic rescan will not recover it if the row never appears"
+            f"No DB row for {wav_path.name} — transcript not saved for this pass; "
+            "periodic rescan will retry if a row appears"
         )
 
 
@@ -155,16 +160,18 @@ def scan_untranscribed(conn):
             log.warning(f"Rescan: missing file for tx#{tx_id}: {wav_path}")
             continue
         log.info(f"Rescan: transcribing tx#{tx_id} {path.name}")
-        process_wav(model, conn, path)
+        process_wav(conn, path)
 
 
 def main():
+    global MODEL
+
     if not all([DB_USER, DB_PASS]):
         log.error("Missing PGUSER or PGPASSWORD environment variables.")
         sys.exit(1)
 
     log.info(f"Loading Whisper model: {WHISPER_MODEL}")
-    model = whisper.load_model(WHISPER_MODEL)
+    MODEL = whisper.load_model(WHISPER_MODEL)
     log.info("Whisper ready.")
 
     log.info("Connecting to Postgres …")
@@ -178,11 +185,28 @@ def main():
     )
     log.info(f"Watching {WATCH_ROOT} recursively …")
 
-    last_scan = 0.0
-    try:
-        scan_untranscribed(conn)
-        last_scan = time.monotonic()
+    def rescan_loop():
+        last_scan = 0.0
+        while True:
+            time.sleep(SCAN_INTERVAL)
+            try:
+                scan_untranscribed(conn)
+                last_scan = time.monotonic()
+            except psycopg2.OperationalError:
+                log.warning("DB connection lost during scan, reconnecting …")
+                try:
+                    nonlocal_conn = get_db()
+                    scan_untranscribed(nonlocal_conn)
+                    last_scan = time.monotonic()
+                except Exception as e2:
+                    log.error(f"DB reconnect failed during scan: {e2}")
 
+    threading.Thread(target=rescan_loop, daemon=True, name="whisper-rescan").start()
+    log.info(f"Rescan thread started (every {SCAN_INTERVAL}s).")
+
+    scan_untranscribed(conn)
+
+    try:
         for event in notifier.event_gen(yield_nones=False):
             (_, type_names, watch_path, filename) = event
             if "IN_CLOSE_WRITE" not in type_names: continue
@@ -193,26 +217,14 @@ def main():
             time.sleep(0.3)
 
             try:
-                process_wav(model, conn, wav_path)
+                process_wav(conn, wav_path)
             except psycopg2.OperationalError:
                 log.warning("DB connection lost, reconnecting …")
                 try:
                     conn = get_db()
-                    process_wav(model, conn, wav_path)
+                    process_wav(conn, wav_path)
                 except Exception as e2:
                     log.error(f"DB reconnect failed: {e2}")
-
-            if time.monotonic() - last_scan >= SCAN_INTERVAL:
-                try:
-                    scan_untranscribed(conn)
-                except psycopg2.OperationalError:
-                    log.warning("DB connection lost during scan, reconnecting …")
-                    try:
-                        conn = get_db()
-                        scan_untranscribed(conn)
-                    except Exception as e2:
-                        log.error(f"DB reconnect failed: {e2}")
-                last_scan = time.monotonic()
 
     except KeyboardInterrupt:
         log.info("Shutting down.")
