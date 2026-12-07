@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """
-dispatch_agent.py — HarrisonFD Dispatch Agent
+dispatch_agent.py — HarrisonFD Dispatch Agent (local-storage edition)
 Runs on capture node.
 
 Watches SPOOL_DIR for closed WAV files via inotify.
 For each new file:
   1. Runs sox stat to capture signal metrics
-  2. rsync WAV to media server dated directory
-  3. INSERT metadata row into Postgres on media server
+  2. Moves WAV into a local dated archive directory (no rsync)
+  3. INSERTs metadata row into local Postgres
      (transcript/priority left NULL — Whisper daemon fills those)
+
+Local-mode retrofit by Aria, 2026-12-07:
+  - rsync removed; WAVs are moved to LOCAL_BASE (dated dirs)
+  - rsync only runs if REMOTE_HOST is set (future split-node option)
+  - DB defaults to localhost
 """
 
 import os
@@ -16,6 +21,7 @@ import re
 import sys
 import time
 import wave
+import shutil
 import logging
 import subprocess
 from datetime import datetime, timezone
@@ -27,12 +33,13 @@ import psycopg2
 
 # ── Config (all from environment) ───────────────────────────────────────────
 SPOOL_DIR    = Path(os.environ.get("SPOOL_DIR",    "/var/spool/dispatch"))
+LOCAL_BASE   = Path(os.environ.get("LOCAL_BASE",   "/data/dispatch"))
 REMOTE_USER  = os.environ.get("REMOTE_USER",  "dispatch")
-REMOTE_HOST  = os.environ.get("MEDIA_SERVER_IP", "")
+REMOTE_HOST  = os.environ.get("REMOTE_HOST",  "")
 REMOTE_BASE  = os.environ.get("REMOTE_BASE",  "/data/dispatch")
 SSH_KEY      = os.environ.get("SSH_KEY",      "")
 
-DB_HOST = os.environ.get("PGHOST",     "")
+DB_HOST = os.environ.get("PGHOST",     "localhost")
 DB_PORT = int(os.environ.get("PGPORT", 5432))
 DB_NAME = os.environ.get("PGDATABASE", "dispatch")
 DB_USER = os.environ.get("PGUSER",     "")
@@ -110,6 +117,15 @@ def parse_timestamp(filename: str) -> datetime:
         return datetime.now(timezone.utc)
 
 
+def dated_subdir(recorded_at: datetime) -> Path:
+    return (
+        LOCAL_BASE
+        / f"{recorded_at.year:04d}"
+        / f"{recorded_at.month:02d}"
+        / f"{recorded_at.day:02d}"
+    )
+
+
 def build_remote_path(recorded_at: datetime) -> str:
     return (
         f"{REMOTE_BASE}/"
@@ -117,6 +133,20 @@ def build_remote_path(recorded_at: datetime) -> str:
         f"{recorded_at.month:02d}/"
         f"{recorded_at.day:02d}/"
     )
+
+
+def archive_local(local_path: Path, recorded_at: datetime) -> Path | None:
+    """Move WAV from spool into the local dated archive. Returns final path."""
+    try:
+        dest_dir = dated_subdir(recorded_at)
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        dest = dest_dir / local_path.name
+        shutil.move(str(local_path), str(dest))
+        log.info(f"Archived locally → {dest}")
+        return dest
+    except Exception as e:
+        log.error(f"Local archive failed for {local_path.name}: {e}")
+        return None
 
 
 def rsync_file(local_path: Path, remote_path: str) -> bool:
@@ -184,25 +214,35 @@ def process_wav(conn, wav_path: Path):
 
     signal_stats = get_signal_stats(wav_path)
     recorded_at  = parse_timestamp(wav_path.name)
-    remote_dir   = build_remote_path(recorded_at)
-    remote_full  = f"{remote_dir}{wav_path.name}"
 
-    if not rsync_file(wav_path, remote_dir):
-        log.warning(f"rsync failed, skipping DB insert for {wav_path.name}")
-        return
+    if REMOTE_HOST and SSH_KEY:
+        # Legacy split-node mode: push to media server
+        remote_dir  = build_remote_path(recorded_at)
+        remote_full = f"{remote_dir}{wav_path.name}"
+        if not rsync_file(wav_path, remote_dir):
+            log.warning(f"rsync failed, skipping DB insert for {wav_path.name}")
+            return
+        wav_path_ref = remote_full
+    else:
+        # Local mode: move into dated archive under LOCAL_BASE
+        archived = archive_local(wav_path, recorded_at)
+        if archived is None:
+            return
+        wav_path_ref = str(archived)
 
     insert_transmission(conn, recorded_at, duration,
-                        wav_path.name, remote_full, signal_stats)
+                        wav_path.name, wav_path_ref, signal_stats)
 
 
 def main():
-    if not all([REMOTE_HOST, SSH_KEY, DB_HOST, DB_USER, DB_PASS]):
+    if not all([DB_HOST, DB_USER, DB_PASS]):
         log.error("Missing required environment variables. Check your .env / service file.")
         sys.exit(1)
 
     SPOOL_DIR.mkdir(parents=True, exist_ok=True)
+    LOCAL_BASE.mkdir(parents=True, exist_ok=True)
 
-    log.info("Connecting to Postgres on media server …")
+    log.info("Connecting to Postgres …")
     conn = get_db()
     log.info("Connected.")
 
