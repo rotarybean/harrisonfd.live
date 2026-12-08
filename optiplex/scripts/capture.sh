@@ -5,12 +5,20 @@
 # Feeds rtl_fm → sox → timestamped WAV files in SPOOL_DIR.
 # dispatch_agent.py handles archiving + DB insert after each close.
 #
-# 2026-12-07 (Aria): tuned for WQCF320 Harrison Fire Dispatch —
-# FMN mode. Live listening session identified a persistent
-# high-pitched tone at ~1687 Hz that dominated audio; the 664 Hz
-# DPL-tail notch was the wrong target. Final notch: 1687 Hz,
-# 60 Hz wide. Gain 3.0 dB confirmed by ear. Silence gate tuned
-# to stop firing on noise (was flooding spool with 0.5s files).
+# 2026-12-07 (Aria): tuned for WQCF320 Harrison Fire Dispatch.
+# Live tuning session: notch 1687 Hz / 60 Hz wide (persistent
+# tone), gain 3.0 dB, PPM 0.
+#
+# 2026-12-07 later (Aria): squelch gate retuned after the gate
+# produced a single 700-second "So So So" file instead of
+# catching real dispatches. The old 30%/25% thresholds were
+# too permissive — noise held the gate open for minutes. Now:
+#   - above threshold 50% (need real signal energy to open)
+#   - 0.3s minimum audio to open (kills noise burps)
+#   - 2.0s hang time before closing (dispatch pauses won't split)
+#   - below threshold 15% (tighter close)
+#   - MAX_SEG_SEC=300 safety cap so one stuck-open gate can
+#     never produce a multi-minute file again.
 # All tuning values set via environment variables (see unit file).
 # ============================================================
 
@@ -23,11 +31,14 @@ PPM="${RTL_PPM:-0}"
 NOTCH_F="${RTL_NOTCH_F:-1687}"
 NOTCH_W="${RTL_NOTCH_W:-60}"
 
-# Silence gate — tuned for FMN dispatch (was 0.5s/22%, fired constantly on noise)
-SOX_SILENCE_ABOVE_DUR="${SOX_SILENCE_ABOVE_DUR:-0.5}"
-SOX_SILENCE_ABOVE_THR="${SOX_SILENCE_ABOVE_THR:-30%}"
-SOX_SILENCE_BELOW_DUR="${SOX_SILENCE_BELOW_DUR:-3.0}"
-SOX_SILENCE_BELOW_THR="${SOX_SILENCE_BELOW_THR:-25%}"
+# Silence gate — retuned for real dispatch capture (Aria 2026-12-07)
+SOX_SILENCE_ABOVE_DUR="${SOX_SILENCE_ABOVE_DUR:-0.3}"
+SOX_SILENCE_ABOVE_THR="${SOX_SILENCE_ABOVE_THR:-50%}"
+SOX_SILENCE_BELOW_DUR="${SOX_SILENCE_BELOW_DUR:-2.0}"
+SOX_SILENCE_BELOW_THR="${SOX_SILENCE_BELOW_THR:-15%}"
+
+# Safety cap: max seconds per segment before sox must close the file
+MAX_SEG_SEC="${MAX_SEG_SEC:-300}"
 
 SPOOL_DIR="${SPOOL_DIR:-/var/spool/dispatch}"
 
