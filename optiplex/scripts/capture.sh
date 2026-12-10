@@ -15,21 +15,22 @@
 # 2026-12-08 (Aria): removed `volume=40` (40x multiplier was
 # hard-clipping every recording → Whisper heard garbage).
 #
-# 2026-12-08 later (Aria): gate retuned again after measuring
-# actual signal levels. Measured noise-floor RMS at gain 0 was
-# 0.0077 (~0.8% of full scale); even gain 40 only reached RMS
-# ~0.053. The old 70%/20% thresholds (percent of full scale)
-# could NEVER be crossed by this channel — that's why nothing
-# was captured. Realistic thresholds for this signal:
-#   open  at 2% RMS  (well above noise floor, below voice)
-#   close at 0.5% RMS
-# rtl_fm gain raised to 20 dB (auto-gain handles the rest;
-# measured headroom is fine — no clipping risk at these levels).
+# 2026-12-08 later (Aria): gate retuned after measuring actual
+# signal levels (noise floor 0.8% of FS).
+#
+# 2026-12-10 (Aria): gain raised 20 → 40 dB. The 12-09 gate
+# fix worked (first real captures: 2.7s + 28.5s), but measured
+# RMS on those was only ~2.2-2.4% of full scale — barely above
+# the 2% open threshold and far too quiet for Whisper to
+# transcribe anything (both came back empty). rtl_fm auto-gain
+# compresses, but 40 dB still gave clean headroom in probing
+# (peak ~20%, no clipping). If transcripts are still empty,
+# next levers: gain 45-50, or open threshold down to 1.5%.
 # ============================================================
 
 FREQ="${RTL_FREQ:-460.6375M}"
 SAMPLE_RATE="${RTL_SAMPLE_RATE:-170k}"
-GAIN="${RTL_GAIN:-20}"
+GAIN="${RTL_GAIN:-40}"
 PPM="${RTL_PPM:-0}"
 
 # Notch the persistent 1687 Hz tone (Aria tuning session 2026-12-07)
