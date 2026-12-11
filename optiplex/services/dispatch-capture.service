@@ -1,13 +1,15 @@
 [Unit]
-Description=HarrisonFD RF Capture (rtl_fm + sox)
-After=network.target
+Description=HarrisonFD Audio Line-In Capture (sox ALSA)
+After=network.target sound.target
 
 [Service]
 Type=simple
-User=YOUR_USERNAME
-Group=YOUR_USERNAME
-SupplementaryGroups=plugdev
+User=rotarybean
+Group=rotarybean
+SupplementaryGroups=audio
 EnvironmentFile=/opt/dispatch/.env
+# Apply ALSA capture config before starting (idempotent)
+ExecStartPre=/bin/bash -c "amixer -c 0 cset numid=12 1; amixer -c 0 cset numid=14 ${LINEIN_GAIN:-40}; amixer -c 0 cset numid=15 on"
 ExecStart=/bin/bash /opt/dispatch/scripts/capture.sh
 Restart=always
 RestartSec=5
