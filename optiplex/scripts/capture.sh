@@ -1,83 +1,74 @@
 #!/usr/bin/env bash
 # ============================================================
-# capture.sh — RF capture pipeline
+# capture.sh — Audio line-in capture pipeline
 # Runs on capture node (OptiPlex 5060 / Ubuntu).
-# Feeds rtl_fm → sox → timestamped WAV files in SPOOL_DIR.
+# Captures from the onboard audio line/mic input (ALSA) via
+# sox → timestamped WAV files in SPOOL_DIR.
 # dispatch_agent.py handles archiving + DB insert after each close.
 #
-# 2026-12-07 (Aria): tuned for WQCF320 Harrison Fire Dispatch.
-# Live tuning session: notch 1687 Hz / 60 Hz wide (persistent
-# tone), PPM 0.
+# HISTORY: This script previously captured via RTL-SDR
+# (rtl_fm → ffmpeg → sox). That path was abandoned 2026-12-11
+# after weeks of tuning: persistent 1687 Hz tone, DPL leakage,
+# 40x clipping bug, unreachable gate thresholds, and finally
+# signal levels too quiet for Whisper even at max usable gain.
+# The RTL-SDR version is preserved in git history (commit
+# 9f991a01cd and earlier) if it's ever revisited.
 #
-# 2026-12-07 later (Aria): squelch gate retuned after the gate
-# produced a single 700-second "So So So" file.
+# NEW PIPELINE (2026-12-11, Aria):
+# Spare handheld radio (Spenser's) sits on the power dock,
+# tuned to WQCF320 Harrison Fire Dispatch (460.6375, FMN,
+# 664 DPL). Its speaker output feeds the OptiPlex line/mic
+# input via a 3.5mm cable. The radio's own squelch and volume
+# control handle RF-side gating and level — this script only
+# needs to digitize and segment on voice.
 #
-# 2026-12-08 (Aria): removed `volume=40` (40x multiplier was
-# hard-clipping every recording → Whisper heard garbage).
+# Hardware: HDA Intel PCH (ALC3234), device hw:0,0.
+# ALSA config applied at boot by dispatch-linein.service:
+#   Input Source = Headphone Mic, Capture Volume 40/63, on.
 #
-# 2026-12-08 later (Aria): gate retuned after measuring actual
-# signal levels (noise floor 0.8% of FS).
-#
-# 2026-12-10 (Aria): gain raised 20 → 40 dB. The 12-09 gate
-# fix worked (first real captures: 2.7s + 28.5s), but measured
-# RMS on those was only ~2.2-2.4% of full scale — barely above
-# the 2% open threshold and far too quiet for Whisper to
-# transcribe anything (both came back empty). rtl_fm auto-gain
-# compresses, but 40 dB still gave clean headroom in probing
-# (peak ~20%, no clipping). If transcripts are still empty,
-# next levers: gain 45-50, or open threshold down to 1.5%.
+# Silence gate: thresholds are % of full scale. A handheld
+# speaker into mic-in should produce strong levels (unlike the
+# SDR path); 5% open / 1% close is a reasonable start, tune
+# from measured RMS of real recordings if needed.
 # ============================================================
 
-FREQ="${RTL_FREQ:-460.6375M}"
-SAMPLE_RATE="${RTL_SAMPLE_RATE:-170k}"
-GAIN="${RTL_GAIN:-40}"
-PPM="${RTL_PPM:-0}"
+SAMPLERATE="${LINEIN_SAMPLERATE:-48000}"
+CAPTURE_DEV="${LINEIN_DEVICE:-hw:0,0}"
+LINEIN_GAIN="${LINEIN_GAIN:-40}"
 
-# Notch the persistent 1687 Hz tone (Aria tuning session 2026-12-07)
-NOTCH_F="${RTL_NOTCH_F:-1687}"
-NOTCH_W="${RTL_NOTCH_W:-60}"
-
-# Silence gate — thresholds are % of full scale; measured noise
-# floor is ~0.8%, voice should land well above 2% (Aria 2026-12-08)
+# Silence gate — voice-activity segmentation
 SOX_SILENCE_ABOVE_DUR="${SOX_SILENCE_ABOVE_DUR:-0.3}"
-SOX_SILENCE_ABOVE_THR="${SOX_SILENCE_ABOVE_THR:-2%}"
+SOX_SILENCE_ABOVE_THR="${SOX_SILENCE_ABOVE_THR:-5%}"
 SOX_SILENCE_BELOW_DUR="${SOX_SILENCE_BELOW_DUR:-2.0}"
-SOX_SILENCE_BELOW_THR="${SOX_SILENCE_BELOW_THR:-0.5%}"
+SOX_SILENCE_BELOW_THR="${SOX_SILENCE_BELOW_THR:-1%}"
 
 SPOOL_DIR="${SPOOL_DIR:-/var/spool/dispatch}"
 
 mkdir -p "$SPOOL_DIR"
 
+# Apply ALSA capture config (idempotent; also done by unit file)
+amixer -c 0 cset numid=12 1        >/dev/null 2>&1 || true   # Input Source: Headphone Mic
+amixer -c 0 cset numid=14 "$LINEIN_GAIN" >/dev/null 2>&1 || true  # Capture Volume
+amixer -c 0 cset numid=15 on       >/dev/null 2>&1 || true   # Capture Switch
+
 cleanup() {
     echo "[capture] Signal received, stopping."
-    kill "$FF_PID" 2>/dev/null
-    wait "$FF_PID" 2>/dev/null
+    kill "$SOX_PID" 2>/dev/null
+    wait "$SOX_PID" 2>/dev/null
     exit 0
 }
 trap cleanup SIGTERM SIGINT
 
-echo "[capture] Starting capture on $FREQ (gain=$GAIN, ppm=$PPM, notch=${NOTCH_F}Hz w=${NOTCH_W}Hz, gate=${SOX_SILENCE_ABOVE_THR}/${SOX_SILENCE_BELOW_THR})"
+echo "[capture] Starting line-in capture from $CAPTURE_DEV @ ${SAMPLERATE}Hz (gain=$LINEIN_GAIN, gate=${SOX_SILENCE_ABOVE_THR}/${SOX_SILENCE_BELOW_THR})"
 
-rtl_fm \
-    -f "$FREQ" \
-    -M fm \
-    -s "$SAMPLE_RATE" \
-    -g "$GAIN" \
-    -E dc \
-    -E deemp \
-    -p "$PPM" \
-    2>/dev/null | \
-ffmpeg -hide_banner -loglevel error \
-    -f s16le -ar "$SAMPLE_RATE" -ac 1 -i pipe:0 \
-    -af "highpass=f=400,lowpass=f=3500,equalizer=f=${NOTCH_F}:width_type=h:width=${NOTCH_W}:g=-30" \
-    -f s16le pipe:1 2>/dev/null | \
-sox -t raw -r "$SAMPLE_RATE" -e signed -b 16 -c 1 - \
+sox -t alsa "$CAPTURE_DEV" \
+    -r "$SAMPLERATE" -c 2 -e signed -b 16 \
     --no-show-progress \
     "$SPOOL_DIR/harrisonfr_$(date +%Y%m%d_%H%M%S).wav" \
     silence 1 "$SOX_SILENCE_ABOVE_DUR" "$SOX_SILENCE_ABOVE_THR" \
              1 "$SOX_SILENCE_BELOW_DUR" "$SOX_SILENCE_BELOW_THR" \
     : newfile : restart &
 
-FF_PID=$!
-echo "[capture] pipeline PID: $FF_PID"
-wait "$FF_PID"
+SOX_PID=$!
+echo "[capture] pipeline PID: $SOX_PID"
+wait "$SOX_PID"
