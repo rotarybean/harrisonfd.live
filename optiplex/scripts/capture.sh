@@ -18,39 +18,33 @@
 # Spare handheld radio (Spenser's) sits on the power dock,
 # tuned to WQCF320 Harrison Fire Dispatch (460.6375, FMN,
 # 664 DPL). Its speaker output feeds the OptiPlex front
-# combo jack (mic path) via a 3.5mm mono cable. The radio's
-# own squelch and volume control handle RF-side gating and
-# level — this script only needs to digitize and segment.
+# combo jack (mic path) via a 3.5mm mono cable.
 #
-# GATE PHILOSOPHY (2026-12-13, Spenser): the handheld handles
-# squelch. Once the gate opens on ANY audio, low-level static
-# (pauses in speech, tail of transmission) must keep it OPEN;
-# only silence closes it.
-#
-# 2026-12-13 later (Aria): the first permissive gate (0.5%
-# open / 0.1% close, hang 6s) produced ONE 12 GB file that
-# never closed — the 0.1% close threshold is BELOW the room's
-# noise floor (measured RMS ~12% of FS at gain 40), so the
-# gate never saw "silence". Fixed with a pragmatic middle
-# ground that keeps Spenser's philosophy (static keeps the
-# gate open) but guarantees files close:
-#   - open  at 0.5%   (any audible audio opens the gate)
-#   - close at 2.0%   (room-floor level closes it; static
-#                      during dispatch stays above this)
-#   - hang 10.0s      (very generous pause tolerance)
-#   - MAX_SEG_SEC=600 safety cap: a watchdog closes any
-#     segment older than 10 minutes, so one stuck gate can
-#     never eat the disk again.
+# GATE PHILOSOPHY (Spenser, 2026-12-13): the radio is NOT
+# scanning — it sits on a tuned channel and its squelch does
+# the gating. When a transmission starts, the radio streams
+# audio; when it stops, the radio silences. Those ARE the file
+# open/close events. No internal hang time is needed — the
+# gate just follows the radio's audio:
+#   - open  at 0.5%  (any audible audio opens the gate)
+#   - close at 2.0%  (room-floor level; radio silence falls
+#                     below this, static during dispatch stays
+#                     above it)
+#   - hang  1.0s     (minimal — just enough to not split on
+#                     sub-second dropouts; the radio's own
+#                     squelch tail handles the rest)
+#   - MAX_SEG_SEC=600 watchdog still guards against a stuck
+#     gate (the 12 GB lesson of 2026-12-13).
 # ============================================================
 
 SAMPLERATE="${LINEIN_SAMPLERATE:-48000}"
 CAPTURE_DEV="${LINEIN_DEVICE:-hw:0,0}"
 LINEIN_GAIN="${LINEIN_GAIN:-40}"
 
-# Silence gate — permissive open, room-floor close (Aria 2026-12-13)
+# Silence gate — follows the radio's audio (Aria 2026-12-13)
 SOX_SILENCE_ABOVE_DUR="${SOX_SILENCE_ABOVE_DUR:-0.2}"
 SOX_SILENCE_ABOVE_THR="${SOX_SILENCE_ABOVE_THR:-0.5%}"
-SOX_SILENCE_BELOW_DUR="${SOX_SILENCE_BELOW_DUR:-10.0}"
+SOX_SILENCE_BELOW_DUR="${SOX_SILENCE_BELOW_DUR:-1.0}"
 SOX_SILENCE_BELOW_THR="${SOX_SILENCE_BELOW_THR:-2.0%}"
 
 # Safety cap: max seconds per segment. A watchdog below closes
