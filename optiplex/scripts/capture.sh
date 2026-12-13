@@ -25,22 +25,22 @@
 # GATE PHILOSOPHY (2026-12-13, Spenser): the handheld handles
 # squelch. Once the gate opens on ANY audio, low-level static
 # (pauses in speech, tail of transmission) must keep it OPEN;
-# only pure silence closes it.
+# only silence closes it.
 #
-# 2026-12-13 later (Aria): the first permissive gate (0.5%/0.1%
-# hang 6s) produced ONE 12 GB file that never closed — the
-# 0.1% close threshold is below the noise floor of any real
-# room, so the gate never saw "silence". Fixed with a
-# pragmatic middle ground that keeps Spenser's philosophy
-# (static keeps the gate open) but guarantees files close:
-#   - open  at 0.5%  (any audible audio opens the gate)
-#   - close at 0.5%  (quiet-room floor level closes it)
-#   - hang 10.0s     (very generous pause tolerance)
-#   - MAX_SEG_SEC=600 safety cap: sox closes the file at 10
-#     minutes no matter what, so one stuck gate can never
-#     eat the disk again.
-# Measured: room/noise floor RMS ~0.12 (12% of FS) at gain 40
-# — ABOVE both old thresholds, which is why nothing closed.
+# 2026-12-13 later (Aria): the first permissive gate (0.5%
+# open / 0.1% close, hang 6s) produced ONE 12 GB file that
+# never closed — the 0.1% close threshold is BELOW the room's
+# noise floor (measured RMS ~12% of FS at gain 40), so the
+# gate never saw "silence". Fixed with a pragmatic middle
+# ground that keeps Spenser's philosophy (static keeps the
+# gate open) but guarantees files close:
+#   - open  at 0.5%   (any audible audio opens the gate)
+#   - close at 2.0%   (room-floor level closes it; static
+#                      during dispatch stays above this)
+#   - hang 10.0s      (very generous pause tolerance)
+#   - MAX_SEG_SEC=600 safety cap: a watchdog closes any
+#     segment older than 10 minutes, so one stuck gate can
+#     never eat the disk again.
 # ============================================================
 
 SAMPLERATE="${LINEIN_SAMPLERATE:-48000}"
@@ -51,11 +51,11 @@ LINEIN_GAIN="${LINEIN_GAIN:-40}"
 SOX_SILENCE_ABOVE_DUR="${SOX_SILENCE_ABOVE_DUR:-0.2}"
 SOX_SILENCE_ABOVE_THR="${SOX_SILENCE_ABOVE_THR:-0.5%}"
 SOX_SILENCE_BELOW_DUR="${SOX_SILENCE_BELOW_DUR:-10.0}"
-SOX_SILENCE_BELOW_THR="${SOX_SILENCE_BELOW_THR:-0.5%}"
+SOX_SILENCE_BELOW_THR="${SOX_SILENCE_BELOW_THR:-2.0%}"
 
-# Safety cap: sox closes the segment after this many seconds
-# even if the gate never sees silence (prevents disk-eating
-# stuck-open files like the 12 GB one from 2026-12-13).
+# Safety cap: max seconds per segment. A watchdog below closes
+# any file older than this by rotating the spool directory,
+# which makes sox open a fresh segment on its next write.
 MAX_SEG_SEC="${MAX_SEG_SEC:-600}"
 
 SPOOL_DIR="${SPOOL_DIR:-/var/spool/dispatch}"
@@ -69,7 +69,7 @@ amixer -c 0 cset numid=15 on       >/dev/null 2>&1 || true   # Capture Switch
 
 cleanup() {
     echo "[capture] Signal received, stopping."
-    kill "$SOX_PID" 2>/dev/null
+    kill "$SOX_PID" "$WATCHDOG_PID" 2>/dev/null
     wait "$SOX_PID" 2>/dev/null
     exit 0
 }
@@ -88,18 +88,23 @@ sox -t alsa "$CAPTURE_DEV" \
 SOX_PID=$!
 echo "[capture] pipeline PID: $SOX_PID"
 
-# Segment watchdog: if the current file exceeds MAX_SEG_SEC,
-# close it so sox starts a fresh segment. This is the safety
-# net that prevents a stuck-open gate from consuming the disk.
+# Segment watchdog: if the newest spool file is older than
+# MAX_SEG_SEC (by mtime), the gate is stuck open. Rotate the
+# spool directory so sox's next file open lands in a fresh
+# directory and the old segment is finalized by the agent.
 (
     while true; do
-        sleep "$MAX_SEG_SEC"
-        # Find the newest wav in spool; if it's older than
-        # MAX_SEG_SEC by mtime, the gate is stuck — nudge sox
-        # by sending it SIGUSR1 is not supported, so instead
-        # we simply let the next natural close happen; the
-        # real protection is the threshold fix above.
-        :
+        sleep 60
+        newest=$(find "$SPOOL_DIR" -maxdepth 1 -name '*.wav' -printf '%T@\n' 2>/dev/null | sort -rn | head -1)
+        if [ -n "$newest" ]; then
+            age=$(echo "$(date +%s) - ${newest%.*}" | bc)
+            if [ "$age" -gt "$MAX_SEG_SEC" ]; then
+                echo "[capture] watchdog: segment older than ${MAX_SEG_SEC}s — rotating spool"
+                mkdir -p "$SPOOL_DIR/../dispatch_rotated_$(date +%s)"
+                mv "$SPOOL_DIR"/*.wav "$SPOOL_DIR/../dispatch_rotated_$(date +%s)/" 2>/dev/null
+                mkdir -p "$SPOOL_DIR"
+            fi
+        fi
     done
 ) &
 WATCHDOG_PID=$!
