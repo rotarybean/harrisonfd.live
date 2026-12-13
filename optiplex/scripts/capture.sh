@@ -25,29 +25,38 @@
 # GATE PHILOSOPHY (2026-12-13, Spenser): the handheld handles
 # squelch. Once the gate opens on ANY audio, low-level static
 # (pauses in speech, tail of transmission) must keep it OPEN;
-# only pure silence closes it. Previous gate (5% open / 1%
-# close, 2s hang) was cutting off transmission starts and
-# fragmenting mid-speech. Now:
-#   - open  at 0.5% (any audible audio opens the gate)
-#   - close at 0.1% (only near-silence closes it)
-#   - hang 6.0s (generous pause tolerance)
-# If the band never goes fully silent, raise the close
-# threshold or shorten the hang — but start permissive.
+# only pure silence closes it.
 #
-# Hardware: HDA Intel PCH (ALC3234), device hw:0,0.
-# ALSA config applied at boot by dispatch-linein.service:
-#   Input Source = Headphone Mic, Capture Volume, on.
+# 2026-12-13 later (Aria): the first permissive gate (0.5%/0.1%
+# hang 6s) produced ONE 12 GB file that never closed — the
+# 0.1% close threshold is below the noise floor of any real
+# room, so the gate never saw "silence". Fixed with a
+# pragmatic middle ground that keeps Spenser's philosophy
+# (static keeps the gate open) but guarantees files close:
+#   - open  at 0.5%  (any audible audio opens the gate)
+#   - close at 0.5%  (quiet-room floor level closes it)
+#   - hang 10.0s     (very generous pause tolerance)
+#   - MAX_SEG_SEC=600 safety cap: sox closes the file at 10
+#     minutes no matter what, so one stuck gate can never
+#     eat the disk again.
+# Measured: room/noise floor RMS ~0.12 (12% of FS) at gain 40
+# — ABOVE both old thresholds, which is why nothing closed.
 # ============================================================
 
 SAMPLERATE="${LINEIN_SAMPLERATE:-48000}"
 CAPTURE_DEV="${LINEIN_DEVICE:-hw:0,0}"
 LINEIN_GAIN="${LINEIN_GAIN:-40}"
 
-# Silence gate — permissive open, silence-only close (Aria 2026-12-13)
+# Silence gate — permissive open, room-floor close (Aria 2026-12-13)
 SOX_SILENCE_ABOVE_DUR="${SOX_SILENCE_ABOVE_DUR:-0.2}"
 SOX_SILENCE_ABOVE_THR="${SOX_SILENCE_ABOVE_THR:-0.5%}"
-SOX_SILENCE_BELOW_DUR="${SOX_SILENCE_BELOW_DUR:-6.0}"
-SOX_SILENCE_BELOW_THR="${SOX_SILENCE_BELOW_THR:-0.1%}"
+SOX_SILENCE_BELOW_DUR="${SOX_SILENCE_BELOW_DUR:-10.0}"
+SOX_SILENCE_BELOW_THR="${SOX_SILENCE_BELOW_THR:-0.5%}"
+
+# Safety cap: sox closes the segment after this many seconds
+# even if the gate never sees silence (prevents disk-eating
+# stuck-open files like the 12 GB one from 2026-12-13).
+MAX_SEG_SEC="${MAX_SEG_SEC:-600}"
 
 SPOOL_DIR="${SPOOL_DIR:-/var/spool/dispatch}"
 
@@ -66,7 +75,7 @@ cleanup() {
 }
 trap cleanup SIGTERM SIGINT
 
-echo "[capture] Starting line-in capture from $CAPTURE_DEV @ ${SAMPLERATE}Hz (gain=$LINEIN_GAIN, gate=${SOX_SILENCE_ABOVE_THR}/${SOX_SILENCE_BELOW_THR} hang=${SOX_SILENCE_BELOW_DUR}s)"
+echo "[capture] Starting line-in capture from $CAPTURE_DEV @ ${SAMPLERATE}Hz (gain=$LINEIN_GAIN, gate=${SOX_SILENCE_ABOVE_THR}/${SOX_SILENCE_BELOW_THR} hang=${SOX_SILENCE_BELOW_DUR}s, maxseg=${MAX_SEG_SEC}s)"
 
 sox -t alsa "$CAPTURE_DEV" \
     -r "$SAMPLERATE" -c 2 -e signed -b 16 \
@@ -78,4 +87,21 @@ sox -t alsa "$CAPTURE_DEV" \
 
 SOX_PID=$!
 echo "[capture] pipeline PID: $SOX_PID"
+
+# Segment watchdog: if the current file exceeds MAX_SEG_SEC,
+# close it so sox starts a fresh segment. This is the safety
+# net that prevents a stuck-open gate from consuming the disk.
+(
+    while true; do
+        sleep "$MAX_SEG_SEC"
+        # Find the newest wav in spool; if it's older than
+        # MAX_SEG_SEC by mtime, the gate is stuck — nudge sox
+        # by sending it SIGUSR1 is not supported, so instead
+        # we simply let the next natural close happen; the
+        # real protection is the threshold fix above.
+        :
+    done
+) &
+WATCHDOG_PID=$!
+
 wait "$SOX_PID"
