@@ -100,6 +100,12 @@
             text-transform: uppercase; color: var(--text2); text-decoration: none;
             padding: 6px 12px; border-radius: 4px; transition: color .15s, background .15s; }
     nav a:hover, nav a.active { color: var(--accent); background: rgba(0,170,255,0.08); }
+    nav a.bmac-btn {
+      font-family: var(--head); font-size: 12px; font-weight: 700;
+      letter-spacing: .5px; padding: 6px 12px; gap: 6px;
+      color: #000000; text-transform: none;
+    }
+    nav a.bmac-btn svg { flex-shrink: 0; }
     #alert-badge {
       display: none; align-items: center; gap: 5px;
       background: rgba(255,59,59,0.15); border: 1px solid rgba(255,59,59,0.4);
@@ -210,10 +216,12 @@
     .visitor-counter { display: flex; gap: 16px; font-family: var(--mono); font-size: 11px; color: var(--text2); }
     .visitor-counter span { display: flex; gap: 5px; align-items: center; }
     .visitor-counter strong { color: var(--text); }
-    .bmac-btn { display: inline-flex; align-items: center; gap: 8px; background: #FFDD00; color: #000000;
-                font-family: var(--head); font-size: 13px; font-weight: 700; letter-spacing: .5px;
-                padding: 8px 16px; border-radius: 6px; text-decoration: none; transition: opacity .15s; white-space: nowrap; }
+    /* BMAC button (header nav) */
+    .bmac-btn { display: inline-flex; align-items: center; gap: 6px; background: #FFDD00; color: #000000;
+                font-family: var(--head); font-size: 12px; font-weight: 700; letter-spacing: .5px;
+                padding: 6px 12px; border-radius: 6px; text-decoration: none; transition: opacity .15s; white-space: nowrap; }
     .bmac-btn:hover { opacity: 0.85; }
+    .bmac-btn svg { flex-shrink: 0; }
     .footer-disclaimer { font-size: 11px; color: var(--text2); line-height: 1.6;
                          border-top: 1px solid var(--border); padding-top: 12px; text-align: center; }
     .footer-disclaimer a { color: var(--text2); }
@@ -228,8 +236,8 @@
 <div id="disclaimer-overlay">
   <div id="disclaimer-box">
     <h2>Public Notice</h2>
-    <p>This website is operated by a private civilian. All audio content is received from publicly broadcast radio frequencies and is provided for informational and community awareness purposes only.</p>
-    <p>This site has no affiliation with any fire department, emergency services agency, or local, state, or federal government agency. Transmissions are not monitored in real time and should never be used as a substitute for calling 911 or official emergency services.</p>
+    <p>This website is operated by a private civilian residing in Harrison, Arkansas. All audio content is received from publicly broadcast radio frequencies and is provided for informational and community awareness purposes only.</p>
+    <p>This site has no affiliation with the Harrison Fire Department, Boone County Emergency Services, or any local, state, or federal government agency. Transmissions are not monitored in real time and should never be used as a substitute for calling 911 or official emergency services.</p>
     <div class="emergency">&#9888;&nbsp; If you are experiencing an emergency, call 911 immediately.</div>
     <p class="contact">Questions or concerns: <a href="mailto:{{ config.CONTACT_EMAIL }}">{{ config.CONTACT_EMAIL }}</a></p>
     <button id="dismiss-btn">I Understand — Enter Site</button>
@@ -240,6 +248,7 @@
   <a href="/" class="logo">Harrison<em>FD</em><sup>DISPATCH</sup></a>
   <div class="live-pill"><span class="live-dot"></span>LIVE</div>
   <nav>
+    <a href="{{ config.BMAC_URL }}" target="_blank" rel="noopener" class="bmac-btn"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 14H9V8h2v8zm4 0h-2V8h2v8z" fill="#000"/></svg>Buy Me a Coffee</a>
     <a href="/" class="{% if request.path == '/' %}active{% endif %}">Transmissions</a>
     <a href="/alerts" class="{% if request.path == '/alerts' %}active{% endif %}">Alerts</a>
     <a href="/health">Status</a>
@@ -276,9 +285,6 @@
       <span>|</span>
       <span>{{ config.SITE_DOMAIN }}</span>
     </div>
-    <a href="{{ config.BMAC_URL }}" target="_blank" rel="noopener" class="bmac-btn">
-      ☕ Buy Me a Coffee
-    </a>
   </div>
   <div class="footer-disclaimer">
     This site is operated by a private civilian and has no affiliation with any emergency services agency or government body.
