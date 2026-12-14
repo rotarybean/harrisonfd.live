@@ -238,6 +238,7 @@
     <h2>Public Notice</h2>
     <p>This website is operated by a private civilian residing in Harrison, Arkansas. All audio content is received from publicly broadcast radio frequencies and is provided for informational and community awareness purposes only.</p>
     <p>This site has no affiliation with the Harrison Fire Department, Boone County Emergency Services, or any local, state, or federal government agency. Transmissions are not monitored in real time and should never be used as a substitute for calling 911 or official emergency services.</p>
+    <p>Transcripts shown on this site are generated automatically by speech recognition from audio transmissions. They may contain errors or misheard words and should be assumed inaccurate; listen to the original audio for accuracy.</p>
     <div class="emergency">&#9888;&nbsp; If you are experiencing an emergency, call 911 immediately.</div>
     <p class="contact">Questions or concerns: <a href="mailto:{{ config.CONTACT_EMAIL }}">{{ config.CONTACT_EMAIL }}</a></p>
     <button id="dismiss-btn">I Understand — Enter Site</button>
@@ -263,6 +264,7 @@
   <div class="stat"><span class="stat-label">Today</span><span class="stat-val" id="stat-today">{{ stats.transmissions_today or 0 }}</span></div>
   <div class="stat-divider"></div>
   <div class="stat"><span class="stat-label">Elevated</span><span class="stat-val warn" id="stat-elevated">{{ stats.elevated_today or 0 }}</span></div>
+  <div class="stat-divider"></div>
   <div class="stat"><span class="stat-label">High</span><span class="stat-val alert" id="stat-high">{{ stats.high_today or 0 }}</span></div>
   <div class="stat-divider"></div>
   <div class="stat"><span class="stat-label">Alerts</span><span class="stat-val alert" id="stat-alerts">{{ stats.unacked_alerts or 0 }}</span></div>
@@ -327,10 +329,9 @@ async function pollVisitors() {
     const r = await fetch('/api/visitors');
     if (!r.ok) return;
     const d = await r.json();
-    const t = document.getElementById('visitors-today');
-    const a = document.getElementById('visitors-total');
-    if (t) t.textContent = d.today ?? 0;
-    if (a) a.textContent = d.total ?? 0;
+    const set = (id, val) => { const el = document.getElementById(id); if(el) el.textContent = val ?? 0; };
+    set('visitors-today', d.today);
+    set('visitors-total', d.total);
   } catch(e) {}
 }
 
