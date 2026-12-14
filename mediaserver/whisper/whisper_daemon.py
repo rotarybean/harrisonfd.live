@@ -13,6 +13,14 @@ Local-mode change: the agent archives WAVs immediately, so the daemon
 also scans for DB rows whose transcript is still NULL on startup and
 every SCAN_INTERVAL seconds — no more missed-file race.
 
+False-positive cleanup (2026-12-14, Aria): the line-in capture picks
+up pops, squelch bursts, and noise that Whisper correctly transcribes
+as nothing. Those rows used to pile up in the UI forever. The rescan
+loop now also runs cleanup_false_positives(), which deletes analyzed
+rows whose transcript is empty or punctuation-only (dots), along with
+their WAV files. Rows get a 2-minute grace period so the LLM service
+can score them first.
+
 All configuration via environment variables — see .env.example
 """
 
@@ -34,6 +42,8 @@ import inotify.constants
 WATCH_ROOT    = Path(os.environ.get("DISPATCH_WATCH_ROOT",   "/data/dispatch"))
 WHISPER_MODEL = os.environ.get("DISPATCH_WHISPER_MODEL",     "base.en")
 SCAN_INTERVAL = int(os.environ.get("DISPATCH_SCAN_INTERVAL", "30"))
+MAX_EMPTY_ATTEMPTS = int(os.environ.get("DISPATCH_MAX_EMPTY_ATTEMPTS", "3"))
+STALE_MINUTES = int(os.environ.get("DISPATCH_STALE_MINUTES", "30"))
 
 DB_HOST = os.environ.get("PGHOST",     "localhost")
 DB_PORT = int(os.environ.get("PGPORT", 5432))
@@ -163,6 +173,46 @@ def scan_untranscribed(conn):
         process_wav(conn, path)
 
 
+def cleanup_false_positives(conn):
+    """Delete rows that contain no speech (Aria 2026-12-14).
+
+    The line-in capture picks up pops, squelch bursts, and noise
+    that Whisper correctly transcribes as nothing (empty string or
+    punctuation-only, e.g. ". . . . ."). Those rows pile up in the
+    UI as unresolved "Transcribing..." entries. This pass deletes:
+
+      - analyzed rows whose transcript is empty or punctuation-only,
+        older than 2 minutes (grace period so the LLM service can
+        score the row first)
+
+    The WAV file is deleted along with the DB row.
+    """
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """SELECT id, wav_path FROM transmissions
+                   WHERE analyzed = TRUE
+                     AND (transcript IS NULL
+                          OR btrim(transcript) = ''
+                          OR btrim(transcript, '. ') = '')
+                     AND recorded_at < NOW() - INTERVAL '2 minutes'
+                   LIMIT 100"""
+            )
+            for tx_id, wav_path in cur.fetchall():
+                try:
+                    if wav_path and Path(wav_path).exists():
+                        Path(wav_path).unlink()
+                        log.info(f"Cleanup: deleted WAV for empty tx#{tx_id}")
+                except Exception as e:
+                    log.warning(f"Cleanup: file delete failed tx#{tx_id}: {e}")
+                cur.execute("DELETE FROM transmissions WHERE id = %s", (tx_id,))
+                log.info(f"Cleanup: deleted empty-transcript tx#{tx_id}")
+        conn.commit()
+    except Exception as e:
+        log.warning(f"Cleanup pass failed: {e}")
+        conn.rollback()
+
+
 def main():
     global MODEL
 
@@ -191,12 +241,14 @@ def main():
             time.sleep(SCAN_INTERVAL)
             try:
                 scan_untranscribed(conn)
+                cleanup_false_positives(conn)
                 last_scan = time.monotonic()
             except psycopg2.OperationalError:
                 log.warning("DB connection lost during scan, reconnecting …")
                 try:
                     nonlocal_conn = get_db()
                     scan_untranscribed(nonlocal_conn)
+                    cleanup_false_positives(nonlocal_conn)
                     last_scan = time.monotonic()
                 except Exception as e2:
                     log.error(f"DB reconnect failed during scan: {e2}")
@@ -205,6 +257,7 @@ def main():
     log.info(f"Rescan thread started (every {SCAN_INTERVAL}s).")
 
     scan_untranscribed(conn)
+    cleanup_false_positives(conn)
 
     try:
         for event in notifier.event_gen(yield_nones=False):
