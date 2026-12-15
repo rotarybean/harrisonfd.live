@@ -17,9 +17,10 @@ False-positive cleanup (2026-12-14, Aria): the line-in capture picks
 up pops, squelch bursts, and noise that Whisper correctly transcribes
 as nothing. Those rows used to pile up in the UI forever. The rescan
 loop now also runs cleanup_false_positives(), which deletes analyzed
-rows whose transcript is empty or punctuation-only (dots), along with
-their WAV files. Rows get a 2-minute grace period so the LLM service
-can score them first.
+rows whose transcript is empty, punctuation-only (dots), or the single
+word "you" (radio open/close squelch blips), along with their WAV
+files. Rows get a 2-minute grace period so the LLM service can score
+them first.
 
 All configuration via environment variables — see .env.example
 """
@@ -177,13 +178,15 @@ def cleanup_false_positives(conn):
     """Delete rows that contain no speech (Aria 2026-12-14).
 
     The line-in capture picks up pops, squelch bursts, and noise
-    that Whisper correctly transcribes as nothing (empty string or
-    punctuation-only, e.g. ". . . . ."). Those rows pile up in the
-    UI as unresolved "Transcribing..." entries. This pass deletes:
+    that Whisper transcribes as nothing useful (empty string,
+    punctuation-only like ". . . . .", or the single word "you" —
+    which is what radio open/close squelch blips reliably produce).
+    Those rows pile up in the UI as unresolved "Transcribing..."
+    entries. This pass deletes:
 
-      - analyzed rows whose transcript is empty or punctuation-only,
-        older than 2 minutes (grace period so the LLM service can
-        score the row first)
+      - analyzed rows whose transcript is empty, punctuation-only,
+        or exactly "you" (case-insensitive), older than 2 minutes
+        (grace period so the LLM service can score the row first)
 
     The WAV file is deleted along with the DB row.
     """
@@ -194,7 +197,8 @@ def cleanup_false_positives(conn):
                    WHERE analyzed = TRUE
                      AND (transcript IS NULL
                           OR btrim(transcript) = ''
-                          OR btrim(transcript, '. ') = '')
+                          OR btrim(transcript, '. ') = ''
+                          OR lower(btrim(transcript)) = 'you')
                      AND recorded_at < NOW() - INTERVAL '2 minutes'
                    LIMIT 100"""
             )
