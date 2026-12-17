@@ -22,10 +22,19 @@ word "you" (radio open/close squelch blips), along with their WAV
 files. Rows get a 2-minute grace period so the LLM service can score
 them first.
 
+Dispatch lexicon biasing (2026-12-17, Aria): dispatch_lexicon.txt
+(one phrase per line, # comments) is loaded on startup and passed to
+Whisper as initial_prompt so the model favors unit names, procedural
+phrases, and local street names over generic English. Hallucination
+guards: condition_on_previous_text=False (stops "AAAA..." repetition
+loops) and a garbage filter that blanks transcripts dominated by a
+single repeated character (e.g. "AAAAAAAA...").
+
 All configuration via environment variables — see .env.example
 """
 
 import os
+import re
 import sys
 import time
 import wave
@@ -45,6 +54,8 @@ WHISPER_MODEL = os.environ.get("DISPATCH_WHISPER_MODEL",     "base.en")
 SCAN_INTERVAL = int(os.environ.get("DISPATCH_SCAN_INTERVAL", "30"))
 MAX_EMPTY_ATTEMPTS = int(os.environ.get("DISPATCH_MAX_EMPTY_ATTEMPTS", "3"))
 STALE_MINUTES = int(os.environ.get("DISPATCH_STALE_MINUTES", "30"))
+LEXICON_PATH  = Path(os.environ.get("DISPATCH_LEXICON_PATH",
+                    str(Path(__file__).resolve().parent / "dispatch_lexicon.txt")))
 
 DB_HOST = os.environ.get("PGHOST",     "localhost")
 DB_PORT = int(os.environ.get("PGPORT", 5432))
@@ -65,6 +76,26 @@ log = logging.getLogger(__name__)
 
 # Populated in main() before any thread starts using it
 MODEL = None
+LEXICON_PROMPT = None
+
+# Repeated-character garbage: >= 15 of the same letter in a row
+_GARBAGE_RE = re.compile(r"(.)\1{14,}")
+
+
+def load_lexicon() -> str:
+    """Build the Whisper initial_prompt string from the lexicon file."""
+    if not LEXICON_PATH.exists():
+        log.warning(f"Lexicon file not found: {LEXICON_PATH} — biasing disabled")
+        return None
+    lines = []
+    for raw in LEXICON_PATH.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        lines.append(line)
+    prompt = " ".join(lines)
+    log.info(f"Loaded dispatch lexicon: {len(lines)} phrases from {LEXICON_PATH}")
+    return prompt
 
 
 def get_db():
@@ -99,10 +130,29 @@ def update_transcript(conn, wav_path: str, transcript: str, model: str):
         return None
 
 
+def is_garbage(text: str) -> bool:
+    """True if the transcript is dominated by repeated-character garbage."""
+    if not text:
+        return False
+    letters = re.sub(r"[^A-Za-z]", "", text)
+    if len(letters) < 20:
+        return False
+    return bool(_GARBAGE_RE.search(text))
+
+
 def transcribe(model, path: Path) -> str:
     log.info(f"Transcribing {path.name} …")
-    result = model.transcribe(str(path), language="en", fp16=False)
+    result = model.transcribe(
+        str(path),
+        language="en",
+        fp16=False,
+        initial_prompt=LEXICON_PROMPT,
+        condition_on_previous_text=False,
+    )
     text = result.get("text", "").strip()
+    if is_garbage(text):
+        log.warning(f"  → garbage transcript suppressed: {text[:60]}…")
+        text = ""
     log.info(f"  → {text[:80]}{'…' if len(text) > 80 else ''}")
     return text
 
@@ -218,11 +268,13 @@ def cleanup_false_positives(conn):
 
 
 def main():
-    global MODEL
+    global MODEL, LEXICON_PROMPT
 
     if not all([DB_USER, DB_PASS]):
         log.error("Missing PGUSER or PGPASSWORD environment variables.")
         sys.exit(1)
+
+    LEXICON_PROMPT = load_lexicon()
 
     log.info(f"Loading Whisper model: {WHISPER_MODEL}")
     MODEL = whisper.load_model(WHISPER_MODEL)
