@@ -1,0 +1,50 @@
+# lexicon_badwords.txt — reject list for POST /api/correction
+# One term per line. Case-insensitive SUBSTRING match.
+# Starter seed — Spenser extends as needed.
+# NOTE: webui.py loads this at startup; after editing, restart dispatch-webui
+# (the whisper daemon does NOT need a restart — it only reads dispatch_lexicon.txt).
+
+# ── profanity roots (substring match catches inflections) ──
+fuck
+shit
+bitch
+asshole
+bastard
+cunt
+dick
+piss
+twat
+wanker
+bollock
+clit
+nigger
+n1gger
+faggot
+f4ggot
+chink
+spic
+kike
+gook
+coon
+retard
+tranny
+whore
+slut
+rape
+rapist
+
+# ── obviously fake / spam text ──
+lorem ipsum
+click here
+visit my site
+free money
+test test
+asdf
+qwerty
+subscribe to
+check out my
+onlyfans
+bit\.coin
+crypto giveaway
+dm me
+join my discord
