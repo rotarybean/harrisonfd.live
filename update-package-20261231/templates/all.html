@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}All Transmissions — HarrisonFD Dispatch{% endblock %}
+
+{% block content %}
+<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:10px;">
+  <div>
+    <h1 style="font-family:var(--head);font-size:20px;font-weight:700;letter-spacing:1px;text-transform:uppercase;">All Transmissions</h1>
+    <p style="color:var(--text2);font-family:var(--mono);font-size:11px;margin-top:2px;">{{ total }} records &mdash; page {{ page }}/{{ pages }}</p>
+  </div>
+</div>
+
+<div class="card" style="padding:10px 16px;margin-bottom:16px;">
+  <form method="get" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+    <input type="search" name="q" placeholder="Search transcripts…" value="{{ search }}" style="flex:1;min-width:180px;">
+    <input type="date" name="date" value="{{ date }}">
+    <select name="priority">
+      <option value="">All priorities</option>
+      <option value="routine"  {% if priority=='routine'  %}selected{% endif %}>Routine</option>
+      <option value="elevated" {% if priority=='elevated' %}selected{% endif %}>Elevated</option>
+      <option value="high"     {% if priority=='high'     %}selected{% endif %}>High</option>
+    </select>
+    <button type="submit" class="btn btn-primary btn-sm">Filter</button>
+    {% if search or date or priority %}
+      <a href="/transmissions" class="btn btn-secondary btn-sm">Clear</a>
+    {% endif %}
+  </form>
+</div>
+
+{% if transmissions %}
+<div class="card" style="padding:0;overflow:hidden;">
+  <div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>Time</th><th>Dur</th><th>Priority</th><th>Signal</th><th>Transcript</th><th></th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for tx in transmissions %}
+      <tr data-tx-id="{{ tx.id }}">
+        <td style="white-space:nowrap;font-family:var(--mono);font-size:11px;color:var(--text2);">
+          {{ tx.recorded_at.strftime('%m/%d %H:%M:%S') if tx.recorded_at else '—' }}
+        </td>
+        <td style="white-space:nowrap;font-family:var(--mono);font-size:11px;color:var(--text2);">
+          {{ "%.1f"|format(tx.duration_sec) }}s
+        </td>
+        <td>
+          {% if tx.priority == 'high' %}<span class="badge badge-high">HIGH</span>
+          {% elif tx.priority == 'elevated' %}<span class="badge badge-elevated">ELEV</span>
+          {% elif tx.priority == 'routine' %}<span class="badge badge-routine">OK</span>
+          {% else %}<span class="badge badge-pending">—</span>{% endif %}
+        </td>
+        <td style="min-width:100px;">
+          {% if tx.rms_amplitude is not none %}
+            <div class="signal-bar-wrap">
+              <div class="signal-bar">
+                <div class="signal-bar-fill" style="width:{{ [tx.rms_amplitude * 200, 100]|min }}%"></div>
+              </div>
+              <span class="signal-val">{{ "%.3f"|format(tx.rms_amplitude) }}</span>
+            </div>
+            {% if tx.rough_frequency %}
+              <div style="font-family:var(--mono);font-size:10px;color:var(--text2);margin-top:2px;">~{{ tx.rough_frequency }}Hz</div>
+            {% endif %}
+          {% else %}<span class="signal-val">—</span>{% endif %}
+        </td>
+        <td style="max-width:420px;">
+          {% if tx.transcript %}
+            <span style="font-size:13px;">{{ tx.transcript[:140] }}{% if tx.transcript|length > 140 %}…{% endif %}</span>
+          {% else %}<span class="empty">Transcribing…</span>{% endif %}
+        </td>
+        <td style="white-space:nowrap;">
+          <a href="/transmission/{{ tx.id }}" class="btn btn-secondary btn-sm">Detail</a>
+          <a href="/audio/{{ tx.id }}" download="{{ tx.wav_filename }}" class="btn btn-secondary btn-sm">WAV</a>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+
+<div class="pagination">
+  {% if page > 1 %}<a href="?page={{ page-1 }}&q={{ search }}&date={{ date }}&priority={{ priority }}">&larr; Prev</a>{% endif %}
+  <span class="cur">{{ page }} / {{ pages }}</span>
+  {% if page < pages %}<a href="?page={{ page+1 }}&q={{ search }}&date={{ date }}&priority={{ priority }}">Next &rarr;</a>{% endif %}
+</div>
+
+{% else %}
+<div class="card" style="text-align:center;padding:48px;">
+  <p class="empty">No transmissions found{% if search %} matching "{{ search }}"{% endif %}.</p>
+</div>
+{% endif %}
+{% endblock %}
