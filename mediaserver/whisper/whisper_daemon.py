@@ -17,18 +17,24 @@ False-positive cleanup (2026-12-14, Aria): the line-in capture picks
 up pops, squelch bursts, and noise that Whisper correctly transcribes
 as nothing. Those rows used to pile up in the UI forever. The rescan
 loop now also runs cleanup_false_positives(), which deletes analyzed
-rows whose transcript is empty, punctuation-only (dots), or the single
-word "you" (radio open/close squelch blips), along with their WAV
-files. Rows get a 2-minute grace period so the LLM service can score
-them first.
+rows whose transcript is empty, punctuation-only (dots), the single
+word "you" (radio open/close squelch blips), or a subtitle-credit
+hallucination ("Subs by www.zeoranger.co.uk" and friends), along with
+their WAV files. Rows get a 2-minute grace period so the LLM service
+can score them first.
 
 Dispatch lexicon biasing (2026-12-17, Aria): dispatch_lexicon.txt
 (one phrase per line, # comments) is loaded on startup and passed to
 Whisper as initial_prompt so the model favors unit names, procedural
-phrases, and local street names over generic English. Hallucination
-guards: condition_on_previous_text=False (stops "AAAA..." repetition
-loops) and a garbage filter that blanks transcripts dominated by a
-single repeated character (e.g. "AAAAAAAA...").
+phrases, and local street names over generic English.
+
+Hallucination guards (2026-12-17, Aria):
+  - condition_on_previous_text=False (stops "AAAA..." repetition loops)
+  - is_garbage(): blanks repeated-character garbage and canned
+    subtitle-credit hallucinations
+  - Confidence gate: segments with avg_logprob below MIN_SEGMENT_LOGPROB
+    are dropped; if every segment is low-confidence the transcript is
+    treated as noise (blanked). (2026-12-22, Aria)
 
 All configuration via environment variables — see .env.example
 """
@@ -50,12 +56,13 @@ import inotify.constants
 
 # ── Config ───────────────────────────────────────────────────────────────────
 WATCH_ROOT    = Path(os.environ.get("DISPATCH_WATCH_ROOT",   "/data/dispatch"))
-WHISPER_MODEL = os.environ.get("DISPATCH_WHISPER_MODEL",     "base.en")
+WHISPER_MODEL = os.environ.get("WHISPER_MODEL",              "base.en")
 SCAN_INTERVAL = int(os.environ.get("DISPATCH_SCAN_INTERVAL", "30"))
 MAX_EMPTY_ATTEMPTS = int(os.environ.get("DISPATCH_MAX_EMPTY_ATTEMPTS", "3"))
 STALE_MINUTES = int(os.environ.get("DISPATCH_STALE_MINUTES", "30"))
 LEXICON_PATH  = Path(os.environ.get("DISPATCH_LEXICON_PATH",
                     str(Path(__file__).resolve().parent / "dispatch_lexicon.txt")))
+MIN_SEGMENT_LOGPROB = float(os.environ.get("WHISPER_MIN_LOGPROB", "-1.0"))
 
 DB_HOST = os.environ.get("PGHOST",     "localhost")
 DB_PORT = int(os.environ.get("PGPORT", 5432))
@@ -80,6 +87,14 @@ LEXICON_PROMPT = None
 
 # Repeated-character garbage: >= 15 of the same letter in a row
 _GARBAGE_RE = re.compile(r"(.)\1{14,}")
+
+# Canned subtitle-credit hallucinations Whisper produces on noise
+_SUBTITLE_RE = re.compile(
+    r"(subs?\s*(by|created by)|subtitles?\s+(by|downloaded from)|"
+    r"www\.\S+\.(co\.uk|com|org|net)|amara\.org|opensubtitle|"
+    r"translated by|translated by)",
+    re.IGNORECASE,
+)
 
 
 def load_lexicon() -> str:
@@ -131,9 +146,12 @@ def update_transcript(conn, wav_path: str, transcript: str, model: str):
 
 
 def is_garbage(text: str) -> bool:
-    """True if the transcript is dominated by repeated-character garbage."""
+    """True if the transcript is garbage: repeated-character loops,
+    or a canned subtitle-credit hallucination (Aria 2026-12-22)."""
     if not text:
         return False
+    if _SUBTITLE_RE.search(text):
+        return True
     letters = re.sub(r"[^A-Za-z]", "", text)
     if len(letters) < 20:
         return False
@@ -149,7 +167,20 @@ def transcribe(model, path: Path) -> str:
         initial_prompt=LEXICON_PROMPT,
         condition_on_previous_text=False,
     )
-    text = result.get("text", "").strip()
+    segments = result.get("segments", [])
+
+    # Confidence gate (Aria 2026-12-22): drop low-confidence segments
+    # (squelch blips "transcribed" as random English score very low on
+    # avg_logprob). If everything is low-confidence, treat as noise.
+    good = [s for s in segments if s.get("avg_logprob", -99) >= MIN_SEGMENT_LOGPROB]
+    dropped = len(segments) - len(good)
+    if dropped:
+        log.info(f"  confidence gate: dropped {dropped} low-confidence segment(s)")
+    if segments and not good:
+        log.warning("  confidence gate: all segments low-confidence — treating as noise")
+        return ""
+
+    text = (result.get("text", "").strip() if good else "")
     if is_garbage(text):
         log.warning(f"  → garbage transcript suppressed: {text[:60]}…")
         text = ""
@@ -225,18 +256,19 @@ def scan_untranscribed(conn):
 
 
 def cleanup_false_positives(conn):
-    """Delete rows that contain no speech (Aria 2026-12-14).
+    """Delete rows that contain no real speech (Aria 2026-12-14, 2026-12-22).
 
-    The line-in capture picks up pops, squelch bursts, and noise
-    that Whisper transcribes as nothing useful (empty string,
-    punctuation-only like ". . . . .", or the single word "you" —
-    which is what radio open/close squelch blips reliably produce).
-    Those rows pile up in the UI as unresolved "Transcribing..."
-    entries. This pass deletes:
+    The line-in capture picks up pops, squelch bursts, and noise that
+    Whisper transcribes as nothing useful: empty strings, punctuation-only
+    (". . . . ."), the single word "you" (squelch blips), or canned
+    subtitle-credit hallucinations ("Subs by www.zeoranger.co.uk").
+    Those rows pile up in the UI as unresolved "Transcribing..." entries.
+    This pass deletes:
 
       - analyzed rows whose transcript is empty, punctuation-only,
-        or exactly "you" (case-insensitive), older than 2 minutes
-        (grace period so the LLM service can score the row first)
+        exactly "you" (case-insensitive), or matches the subtitle-credit
+        hallucination pattern, older than 2 minutes (grace period so the
+        LLM service can score the row first)
 
     The WAV file is deleted along with the DB row.
     """
@@ -248,7 +280,8 @@ def cleanup_false_positives(conn):
                      AND (transcript IS NULL
                           OR btrim(transcript) = ''
                           OR btrim(transcript, '. ') = ''
-                          OR lower(btrim(transcript)) = 'you')
+                          OR lower(btrim(transcript)) = 'you'
+                          OR transcript ~* '(subs?( by| created by)|subtitles? (by|downloaded from)|www\\.[a-z0-9.-]+\\.(co\\.uk|com|org|net)|amara\\.org|opensubtitle|trans?lated by)')
                      AND recorded_at < NOW() - INTERVAL '2 minutes'
                    LIMIT 100"""
             )
