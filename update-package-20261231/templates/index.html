@@ -1,0 +1,340 @@
+{% extends "base.html" %}
+{% block title %}Transmissions — HarrisonFD Dispatch{% endblock %}
+
+{% block head %}
+<style>
+  /* ── Custom streamer controls (2026-12-31): no native <audio controls> ── */
+  .streamer-controls { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; flex-wrap: wrap; }
+  #playpause-btn {
+    width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--border2);
+    background: var(--accent); color: #000; font-size: 16px; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    transition: opacity .15s;
+  }
+  #playpause-btn:hover { opacity: .85; }
+  #playpause-btn:disabled { opacity: .4; cursor: default; }
+  .vol-wrap { display: flex; align-items: center; gap: 6px; }
+  .vol-wrap svg { flex-shrink: 0; }
+  #volume-slider { width: 90px; accent-color: var(--accent); cursor: pointer; }
+  #player-meta { overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+
+  /* ── Mobile: hide table, show latest card only (<=768px) ── */
+  .desktop-table { display: block; }
+  #latest-card { display: none; }
+  @media (max-width: 768px) {
+    .desktop-table { display: none; }
+    #latest-card { display: block; }
+    #player-meta { max-width: 100%; }
+    #volume-slider { width: 70px; }
+  }
+  .latest-card-meta { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+  .latest-card-transcript { font-size: 14px; line-height: 1.7; margin: 8px 0; }
+  .latest-card-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div id="player-bar" style="background:var(--surface);border:1px solid var(--border2);border-radius:8px;padding:14px 20px;margin-bottom:20px;display:flex;align-items:center;gap:16px;flex-wrap:wrap;">
+  <span class="player-label" style="font-family:var(--head);font-size:13px;font-weight:600;letter-spacing:1px;text-transform:uppercase;color:var(--accent);white-space:nowrap;">&#9654; Live</span>
+  <audio id="live-player" preload="auto"></audio>
+  <div class="streamer-controls">
+    <button id="playpause-btn" title="Play / pause" disabled>&#9654;</button>
+    <div class="vol-wrap" title="Volume">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#7a90a8" stroke-width="2"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>
+      <input type="range" id="volume-slider" min="0" max="100" value="80">
+    </div>
+    <span id="player-meta" class="player-meta" style="font-family:var(--mono);font-size:11px;color:var(--text2);white-space:nowrap;">&mdash;</span>
+    <span id="player-status" class="player-status waiting" style="font-family:var(--mono);font-size:11px;padding:3px 10px;border-radius:4px;white-space:nowrap;background:rgba(122,144,168,0.1);border:1px solid rgba(122,144,168,0.2);color:var(--text2);">WAITING</span>
+    <span id="queue-count" style="font-family:var(--mono);font-size:11px;color:var(--text2);"></span>
+  </div>
+</div>
+
+<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:10px;">
+  <div>
+    <h1 style="font-family:var(--head);font-size:20px;font-weight:700;letter-spacing:1px;text-transform:uppercase;">Live Monitor</h1>
+    <p style="color:var(--text2);font-family:var(--mono);font-size:11px;margin-top:2px;">{{ total }} records &mdash; <a href="/transmissions" style="color:var(--accent);text-decoration:none;">browse all &rarr;</a></p>
+  </div>
+</div>
+
+<!-- Mobile: latest transmission card (visible <=768px only) -->
+<div class="card" id="latest-card">
+  <div class="latest-card-meta">
+    <span id="lc-time" style="font-family:var(--mono);font-size:11px;color:var(--text2);">&mdash;</span>
+    <span id="lc-priority"></span>
+    <span id="lc-dur" style="font-family:var(--mono);font-size:11px;color:var(--text2);"></span>
+  </div>
+  <div class="latest-card-transcript" id="lc-transcript">
+    <span class="empty">Waiting for transmissions&hellip;</span>
+  </div>
+  <div class="latest-card-actions" id="lc-actions" style="display:none;">
+    <button class="btn btn-primary btn-sm" id="lc-play">&#9654; Play</button>
+    <a href="#" class="btn btn-secondary btn-sm" id="lc-detail">Detail</a>
+    <a href="#" class="btn btn-secondary btn-sm" id="lc-wav">WAV</a>
+  </div>
+</div>
+
+<div class="card desktop-table" style="padding:10px 16px;margin-bottom:16px;">
+  <form method="get" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+    <input type="search" name="q" placeholder="Search transcripts…" value="{{ search }}" style="flex:1;min-width:180px;">
+    <input type="date" name="date" value="{{ date }}">
+    <select name="priority">
+      <option value="">All priorities</option>
+      <option value="routine"  {% if priority=='routine'  %}selected{% endif %}>Routine</option>
+      <option value="elevated" {% if priority=='elevated' %}selected{% endif %}>Elevated</option>
+      <option value="high"     {% if priority=='high'     %}selected{% endif %}>High</option>
+    </select>
+    <button type="submit" class="btn btn-primary btn-sm">Filter</button>
+    {% if search or date or priority %}
+      <a href="/" class="btn btn-secondary btn-sm">Clear</a>
+    {% endif %}
+  </form>
+</div>
+
+{% if transmissions %}
+<div class="card desktop-table" style="padding:0;overflow:hidden;">
+  <div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>Time</th><th>Dur</th><th>Priority</th><th>Signal</th><th>Transcript</th><th>Audio</th><th></th>
+      </tr>
+    </thead>
+    <tbody id="tx-table-body">
+    {% for tx in transmissions %}
+      <tr id="tx-row-{{ tx.id }}" data-tx-id="{{ tx.id }}">
+        <td style="white-space:nowrap;font-family:var(--mono);font-size:11px;color:var(--text2);">
+          {{ tx.recorded_at.strftime('%m/%d %H:%M:%S') if tx.recorded_at else '—' }}
+        </td>
+        <td style="white-space:nowrap;font-family:var(--mono);font-size:11px;color:var(--text2);">
+          {{ "%.1f"|format(tx.duration_sec) }}s
+        </td>
+        <td>
+          {% if tx.priority == 'high' %}<span class="badge badge-high">HIGH</span>
+          {% elif tx.priority == 'elevated' %}<span class="badge badge-elevated">ELEV</span>
+          {% elif tx.priority == 'routine' %}<span class="badge badge-routine">OK</span>
+          {% else %}<span class="badge badge-pending">—</span>{% endif %}
+        </td>
+        <td style="min-width:100px;">
+          {% if tx.rms_amplitude is not none %}
+            <div class="signal-bar-wrap">
+              <div class="signal-bar">
+                <div class="signal-bar-fill" style="width:{{ [tx.rms_amplitude * 200, 100]|min }}%"></div>
+              </div>
+              <span class="signal-val">{{ "%.3f"|format(tx.rms_amplitude) }}</span>
+            </div>
+            {% if tx.rough_frequency %}
+              <div style="font-family:var(--mono);font-size:10px;color:var(--text2);margin-top:2px;">~{{ tx.rough_frequency }}Hz</div>
+            {% endif %}
+          {% else %}<span class="signal-val">—</span>{% endif %}
+        </td>
+        <td style="max-width:360px;">
+          {% if tx.transcript %}
+            <span style="font-size:13px;">{{ tx.transcript[:100] }}{% if tx.transcript|length > 100 %}…{% endif %}</span>
+          {% else %}<span class="empty">Transcribing…</span>{% endif %}
+        </td>
+        <td style="min-width:120px;">
+          <button class="btn btn-secondary btn-sm" data-play-tx="{{ tx.id }}">Play</button>
+        </td>
+        <td style="white-space:nowrap;">
+          <a href="/transmission/{{ tx.id }}" class="btn btn-secondary btn-sm">Detail</a>
+          <a href="/audio/{{ tx.id }}" download="{{ tx.wav_filename }}" class="btn btn-secondary btn-sm">WAV</a>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+
+<div class="pagination desktop-table">
+  {% if page > 1 %}<a href="?page={{ page-1 }}&q={{ search }}&date={{ date }}&priority={{ priority }}">&larr; Prev</a>{% endif %}
+  <span class="cur">{{ page }} / {{ pages }}</span>
+  {% if page < pages %}<a href="?page={{ page+1 }}&q={{ search }}&date={{ date }}&priority={{ priority }}">Next &rarr;</a>{% endif %}
+</div>
+
+{% else %}
+<div class="card" style="text-align:center;padding:48px;">
+  <p class="empty">No transmissions found{% if search %} matching "{{ search }}"{% endif %}.</p>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+const player   = document.getElementById('live-player');
+const meta     = document.getElementById('player-meta');
+const statusEl = document.getElementById('player-status');
+const queueCnt = document.getElementById('queue-count');
+const ppBtn    = document.getElementById('playpause-btn');
+const volSlider= document.getElementById('volume-slider');
+
+let latestId = {{ latest_id }};
+let queue    = [];
+let playing  = false;
+let currentTx = null;
+const userPaused = false;   // auto-advance keeps playing unless user pauses
+
+// latest-card elements (mobile)
+const lc = {
+  time: document.getElementById('lc-time'),
+  pri: document.getElementById('lc-priority'),
+  dur: document.getElementById('lc-dur'),
+  transcript: document.getElementById('lc-transcript'),
+  actions: document.getElementById('lc-actions'),
+  play: document.getElementById('lc-play'),
+  detail: document.getElementById('lc-detail'),
+  wav: document.getElementById('lc-wav'),
+};
+
+player.volume = 0.8;
+volSlider.addEventListener('input', () => { player.volume = volSlider.value / 100; });
+
+ppBtn.addEventListener('click', () => {
+  if (!currentTx) return;
+  if (player.paused) { player.play(); }
+  else { player.pause(); }
+});
+
+function updatePlayBtn() {
+  ppBtn.innerHTML = player.paused ? '&#9654;' : '&#10073;&#10073;';
+}
+player.addEventListener('play', updatePlayBtn);
+player.addEventListener('pause', updatePlayBtn);
+
+function fmtTime(iso) {
+  if (!iso) return '—';
+  return new Date(iso).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'});
+}
+
+function setStatus(state) {
+  statusEl.className = 'player-status ' + state;
+  statusEl.style.cssText = 'font-family:var(--mono);font-size:11px;padding:3px 10px;border-radius:4px;white-space:nowrap;' +
+    (state === 'playing'
+      ? 'background:rgba(0,230,118,0.1);border:1px solid rgba(0,230,118,0.3);color:var(--green);'
+      : 'background:rgba(122,144,168,0.1);border:1px solid rgba(122,144,168,0.2);color:var(--text2);');
+  statusEl.textContent = state === 'playing' ? 'PLAYING' : 'WAITING';
+}
+
+function priBadge(pri) {
+  const cls = pri==='high'?'badge-high':pri==='elevated'?'badge-elevated':pri==='routine'?'badge-routine':'badge-pending';
+  const txt = pri==='high'?'HIGH':pri==='elevated'?'ELEV':pri==='routine'?'OK':'—';
+  return `<span class="badge ${cls}">${txt}</span>`;
+}
+
+function renderLatestCard(tx) {
+  if (!tx || !lc.time) return;
+  lc.time.textContent = tx.recorded_at ? new Date(tx.recorded_at).toLocaleString([], {month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}) : '—';
+  lc.pri.innerHTML = priBadge(tx.priority);
+  lc.dur.textContent = (tx.duration_sec || 0).toFixed(1) + 's';
+  const t = tx.transcript;
+  lc.transcript.innerHTML = t ? escapeHtml(t) : '<span class="empty">Transcribing…</span>';
+  lc.actions.style.display = 'flex';
+  lc.play.onclick = () => playTx(tx);
+  lc.detail.href = `/transmission/${tx.id}`;
+  lc.wav.href = `/audio/${tx.id}`;
+  lc.wav.setAttribute('download', '');
+}
+
+function escapeHtml(s) {
+  const d = document.createElement('div');
+  d.textContent = s;
+  return d.innerHTML;
+}
+
+function playTx(tx) {
+  currentTx = tx;
+  ppBtn.disabled = false;
+  queue = queue.filter(q => q.id !== tx.id);
+  queueCnt.textContent = queue.length > 0 ? `+${queue.length} queued` : '';
+  player.src = `/audio/${tx.id}`;
+  meta.textContent = `#${tx.id}  ${fmtTime(tx.recorded_at)}  ${(tx.duration_sec||0).toFixed(1)}s`;
+  document.querySelectorAll('tr.playing').forEach(r => r.classList.remove('playing'));
+  const row = document.getElementById(`tx-row-${tx.id}`);
+  if (row) row.classList.add('playing');
+  playing = true; setStatus('playing');
+  player.load();
+  player.play().catch(() => { setStatus('waiting'); meta.textContent = `#${tx.id} — tap play`; });
+  updatePlayBtn();
+  renderLatestCard(tx);
+}
+
+function playNext() {
+  if (queue.length === 0) {
+    playing = false; currentTx = null; setStatus('waiting');
+    meta.textContent = '—'; queueCnt.textContent = ''; ppBtn.disabled = true;
+    return;
+  }
+  playTx(queue.shift());
+}
+
+player.addEventListener('ended', playNext);
+player.addEventListener('error', () => { playing = false; playNext(); });
+
+// Per-row play buttons (desktop table)
+document.querySelectorAll('[data-play-tx]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const id = parseInt(btn.dataset.playTx, 10);
+    const row = document.getElementById(`tx-row-${id}`);
+    playTx({
+      id,
+      recorded_at: row ? row.children[0].textContent.trim() : null,
+      duration_sec: row ? parseFloat(row.children[1].textContent) : 0,
+      priority: null, transcript: null,
+    });
+  });
+});
+
+async function pollLatest() {
+  try {
+    const r = await fetch(`/api/latest?after=${latestId}`);
+    if (!r.ok) return;
+    const txs = await r.json();
+    if (txs.length === 0) return;
+    txs.forEach(tx => {
+      queue.push(tx);
+      latestId = Math.max(latestId, tx.id);
+      renderLatestCard(tx);
+      const tbody = document.getElementById('tx-table-body');
+      if (tbody) {
+        const rms = tx.rms_amplitude;
+        const signalHtml = rms != null
+          ? `<div class="signal-bar-wrap"><div class="signal-bar"><div class="signal-bar-fill" style="width:${Math.min(rms*200,100)}%"></div></div><span class="signal-val">${rms.toFixed(3)}</span></div>${tx.rough_frequency?`<div style="font-family:var(--mono);font-size:10px;color:var(--text2);margin-top:2px;">~${tx.rough_frequency}Hz</div>`:''}`
+          : '<span class="signal-val">—</span>';
+        const transcript = tx.transcript ? (tx.transcript.length>100?tx.transcript.slice(0,100)+'…':tx.transcript) : '<span class="empty">Transcribing…</span>';
+        const time = tx.recorded_at ? new Date(tx.recorded_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'}) : '—';
+        const tr = document.createElement('tr');
+        tr.id = `tx-row-${tx.id}`; tr.dataset.txId = tx.id;
+        tr.innerHTML = `
+          <td style="white-space:nowrap;font-family:var(--mono);font-size:11px;color:var(--text2);">${time}</td>
+          <td style="white-space:nowrap;font-family:var(--mono);font-size:11px;color:var(--text2);">${(tx.duration_sec||0).toFixed(1)}s</td>
+          <td>${priBadge(tx.priority)}</td>
+          <td style="min-width:100px;">${signalHtml}</td>
+          <td style="max-width:360px;font-size:13px;">${transcript}</td>
+          <td style="min-width:120px;"><button class="btn btn-secondary btn-sm" data-play-tx="${tx.id}">Play</button></td>
+          <td style="white-space:nowrap;">
+            <a href="/transmission/${tx.id}" class="btn btn-secondary btn-sm">Detail</a>
+            <a href="/audio/${tx.id}" download class="btn btn-secondary btn-sm">WAV</a>
+          </td>`;
+        tbody.insertBefore(tr, tbody.firstChild);
+        tr.querySelector('[data-play-tx]').addEventListener('click', () => playTx(tx));
+      }
+    });
+    queueCnt.textContent = queue.length > 0 ? `+${queue.length} queued` : '';
+    if (!playing) playNext();
+  } catch(e) {}
+}
+
+// Render the most recent server-rendered row as the mobile card on load
+(function initLatestCard() {
+  const first = document.querySelector('#tx-table-body tr');
+  if (first) {
+    playTx({ id: parseInt(first.dataset.txId, 10), recorded_at: null, duration_sec: 0, priority: null, transcript: null });
+    // don't autoplay on load (browser blocks + user expectation): pause & show card
+    player.pause();
+    ppBtn.disabled = false;
+  }
+})();
+
+setInterval(pollLatest, 5000);
+</script>
+{% endblock %}
