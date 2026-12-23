@@ -7,7 +7,18 @@ Audio is proxied from the dispatch agent (port 5002), never served from disk dir
 
 Update package 2026-12-31 (Aria):
   - Visitor counter rewrite: daily-dedup counting. One row per (CDT date, ip_hash)
-    in visitor_ips where ip_hash = sha256(VE... [full file continues as staged]
+    in visitor_ips where ip_hash = sha256(VISITOR_SALT + CDT-date + X-Real-IP).
+    No cookies, no raw IPs persisted, no request logging of IPs. Salt in .env.
+    Today = distinct hashes today; all-time = distinct hashes overall.
+  - POST /api/correction: crowdsourced transcript corrections. Validated
+    (non-empty, <=300 chars, no control chars, no badwords from
+    lexicon_badwords.txt, no PII-like digit runs), rate-limited (5/day per
+    ip_hash), appended to the dispatch lexicon (whisper daemon hot-reloads).
+  - SHOW_TRANSCRIPTS flag gates the TRANSCRIPT_NOTE/_mask code (kept intact);
+    rollout default = true. Flip in .env to re-mask.
+  - /transmissions route renders all.html (mobile list page).
+  - UI-hide only: /alerts and /health routes stay fully reachable (AI health
+    checks); nav links removed from templates only. NO nginx changes.
 """
 
 import os
@@ -37,14 +48,13 @@ except Exception as e:
     log.warning(f"config load ({os.environ.get('DISPATCH_CONFIG', 'config')}): {e}")
 
 BASE_DIR   = Path(__file__).resolve().parent
-DISPATCH_DIR = BASE_DIR                      # live: /opt/dispatch
 LEXICON_PATH = Path(os.environ.get(
     "DISPATCH_LEXICON_PATH",
-    str(DISPATCH_DIR / "whisper" / "dispatch_lexicon.txt"),
+    str(BASE_DIR / "whisper" / "dispatch_lexicon.txt"),
 ))
 BADWORDS_PATH = Path(os.environ.get(
     "DISPATCH_BADWORDS_PATH",
-    str(DISPATCH_DIR / "lexicon_badwords.txt"),
+    str(BASE_DIR / "lexicon_badwords.txt"),
 ))
 
 # ── Transcript masking gate (rollout 2026-12-31) ─────────────────────────────
@@ -73,7 +83,7 @@ def _mask(row):
 
 # ── Visitor counter config (2026-12-31 rewrite) ──────────────────────────────
 # No cookies. No raw IPs persisted. No request logging of IPs.
-# ip_hash = sha256(salt + CDT-date + client IP from X-Real-IP). Salt lives in
+# ip_hash = sha256(salt + CDT date + X-Real-IP). Salt lives in
 # /opt/dispatch/.env as VISITOR_SALT (never committed).
 CDT = zoneinfo.ZoneInfo("America/Chicago")
 VISITOR_SALT = os.environ.get("VISITOR_SALT", "")
@@ -144,7 +154,7 @@ def correction_rejected(text: str) -> bool:
         return True
     if len(text) > CORRECTION_MAX_LEN:
         return True
-    # control characters (allow plain newline/space only as whitespace)
+    # control characters rejected (newline allowed as whitespace)
     for ch in text:
         if unicodedata.category(ch) == "Cc" and ch not in ("\n",):
             return True
@@ -390,7 +400,6 @@ def api_latest():
         "FROM transmissions WHERE id > %s ORDER BY id ASC LIMIT 50", (after,))]
     if not SHOW_TRANSCRIPTS:
         rows = [_mask(r) for r in rows]
-    # recorded_at as ISO for JS Date parsing
     for r in rows:
         if r.get("recorded_at"):
             r["recorded_at"] = r["recorded_at"].isoformat()
@@ -436,7 +445,6 @@ def api_correction():
         return jsonify({"ok": False, "error": "Correction rejected."}), 400
 
     try:
-        # Append new words/phrases to the lexicon (skip if already present).
         with get_db() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -451,7 +459,7 @@ def api_correction():
                     )
                 conn.commit()
 
-        # lexicon append — atomic-ish, one phrase per line, deduped
+        # lexicon append — one phrase per line, deduped against existing entries
         try:
             existing = set()
             if LEXICON_PATH.exists():
