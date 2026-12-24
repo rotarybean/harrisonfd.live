@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # ============================================================================
 # deploy.sh — harrisonfd.live Dec 31 2026 attended rollout
-# Run ON optiplex5060 as the dispatch service user (NOT root):
+# Run ON optiplex5060, ATTENDED, by Spenser (has sudo):
 #     bash /opt/dispatch/updates-20261231/deploy.sh
-# The dispatch service user owns /opt/dispatch and may systemctl restart
-# dispatch-webui / dispatch-whisper without sudo.
+#
+# File ops use install/sudo where needed; the two service restarts require
+# sudo (Spenser runs it interactively — see ROLLBACK.md). If dispatch-webui /
+# dispatch-whisper turn out to run as a user who can restart them without
+# sudo, the sudo calls are harmless no-ops only if passwordless; otherwise
+# enter the password when prompted.
 #
 # Steps: backup live -> apply DB migration -> copy staged files ->
 #        update .env (SHOW_TRANSCRIPTS, VISITOR_SALT) -> verify banner gone ->
@@ -30,6 +34,7 @@ for f in "$STAGE/webui.py" "$STAGE/whisper_daemon.py" "$STAGE/lexicon_badwords.t
          "$STAGE/templates/all.html" "$STAGE/sql/migrate_v4.sql"; do
   [ -f "$f" ] || { echo "Missing staged file: $f"; exit 1; }
 done
+[ -r "$DISPATCH/.env" ] || { echo "!! Cannot read $DISPATCH/.env — run as the dispatch service user or fix perms"; exit 1; }
 log "Preflight OK (running as $(id -un))."
 
 # ── 1. Timestamped backup of live files ─────────────────────────────────────
@@ -42,17 +47,20 @@ cp -a "$DISPATCH/whisper/dispatch_lexicon.txt" "$BACKUP/dispatch_lexicon.txt" 2>
 cp -a "$DISPATCH/.env"                     "$BACKUP/.env"
 
 # ── 2. DB migration (visitor_ips + correction_log) ──────────────────────────
-log "Applying migrate_v4.sql ..."
-# Uses PG* credentials from the service environment (.env is NOT auto-sourced;
-# export them first if needed: set -a; . /opt/dispatch/.env; set +a)
-if [ -n "${PGUSER:-}" ] && [ -n "${PGPASSWORD:-}" ]; then
-  psql -h "${PGHOST:-localhost}" -U "$PGUSER" -d "${PGDATABASE:-dispatch}" \
-       -f "$STAGE/sql/migrate_v4.sql" || fail "migration failed — aborting before copying files"
-else
-  fail "PGUSER/PGPASSWORD not set — run: set -a; . /opt/dispatch/.env; set +a; then re-run"
+# .env holds the PG* credentials; source it into this shell so psql works
+# regardless of whether the service environment exported them.
+log "Loading PG credentials from .env ..."
+set -a
+# shellcheck disable=SC1091
+. "$DISPATCH/.env"
+set +a
+if [ -z "${PGUSER:-}" ] || [ -z "${PGPASSWORD:-}" ]; then
+  fail ".env did not define PGUSER/PGPASSWORD — cannot run migration"
   exit 1
 fi
-[ "$FAIL" -eq 0 ] || exit 1
+log "Applying migrate_v4.sql ..."
+psql -h "${PGHOST:-localhost}" -U "$PGUSER" -d "${PGDATABASE:-dispatch}" \
+     -f "$STAGE/sql/migrate_v4.sql" || { fail "migration failed — aborting before copying files"; exit 1; }
 
 # ── 3. Copy staged files into place ─────────────────────────────────────────
 log "Copying staged files ..."
@@ -84,11 +92,11 @@ else
   log "PASS: banner removed from index.html (staged copy has no banner)."
 fi
 
-# ── 6. Restart services ─────────────────────────────────────────────────────
+# ── 6. Restart services (attended: Spenser enters sudo password if asked) ───
 log "Restarting dispatch-webui ..."
-systemctl restart dispatch-webui
+sudo systemctl restart dispatch-webui
 log "Restarting dispatch-whisper (picks up new daemon + lexicon hot-reload) ..."
-systemctl restart dispatch-whisper
+sudo systemctl restart dispatch-whisper
 sleep 4
 
 # ── 7. Smoke tests ──────────────────────────────────────────────────────────
