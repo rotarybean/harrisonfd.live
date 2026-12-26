@@ -1,6 +1,7 @@
 # STATUS — harrisonfd.live frontend update package (nightly build sessions)
 
-**Sessions:** 2026-12-23 (build), 2026-12-24 (verify + fix), 2026-12-25 (re-audit) ·
+**Sessions:** 2026-12-23 (build), 2026-12-24 (verify + fix), 2026-12-25 (re-audit),
+2026-12-26 (verify + approval retry) ·
 **Target rollout:** Dec 31, 23:59 CT — ATTENDED (Spenser + Aria together)
 
 ## PACKAGE COMPLETE — 10/10 files built, spec-verified (re-audited 2026-12-25)
@@ -40,25 +41,19 @@ All files in this GitHub directory (`update-package-20261231/`):
 10. **stage_test.sh** ✅ — staged webui on 127.0.0.1:8090 against live DB, full smoke
     suite, trap-kills instance. Never public-bound.
 
-## 2026-12-25 session
+## 2026-12-26 session
 
-- Full re-audit of all 10 files against the build spec — all compliant, no changes
-  needed to code files.
-- Fixed README.md inaccuracies (migrate_v4 described as additive-only; removed
-  "correction form" claim for index.html; deploy.sh step order; stage_test.sh row).
-- Live site verified via public fetch: banner still up, old nav/stats live,
-  transcript mask active — untouched, as intended. `/api/visitors` live endpoint
-  responding (legacy counter). dispatch-webui active on optiplex5060; disk 39% used.
-- Confirmed staged webui.py covers live routes/templates (/, /transmissions,
-  /transmission/<id>, /alerts + ack, /health with JSON fallback, /audio proxy,
-  /api/stats, /api/latest, /api/visitors) and is compatible with live
-  alerts.html (expects `alerts` var — staged route provides it).
+- Re-read deploy.sh + stage_test.sh end-to-end — both still correct, no changes needed.
+- Live site verified via public fetch: banner up, old nav (Transmissions/Alerts/Status),
+  stats bar unchanged, transcript mask active, transmissions flowing (newest 12/26 06:39
+  CT). dispatch-webui and dispatch-whisper both active on optiplex5060. Live UNCHANGED —
+  as intended; nothing deployed, no services touched.
+- **BLOCKER persists (4th session):** every `ssh_run` to optiplex5060 fails with
+  "user did not approve (no approval dialog available)" — retried 2x tonight. `ssh_read`
+  works. Package still NOT copied into `/opt/dispatch/updates-20261231/`; stage test NOT
+  run. Email sent to Spenser with the approval batch (below).
 
-## REMAINING — needs optiplex5060 SSH write approval (blocked THREE sessions)
-
-Every `ssh_run` to optiplex5060 returns "user did not approve (no approval dialog
-available)" — retried 3x on 2026-12-25, same result. `ssh_read` works fine. Package
-is NOT yet copied into `/opt/dispatch/updates-20261231/` and stage test NOT yet run.
+## REMAINING — needs optiplex5060 SSH write approval (blocked FOUR sessions)
 
 - [ ] Copy this directory's files into `/opt/dispatch/updates-20261231/`
       (or Spenser: `git clone` / manual copy from the GitHub mirror)
@@ -78,7 +73,7 @@ is NOT yet copied into `/opt/dispatch/updates-20261231/` and stage test NOT yet 
 
 ## Rollout readiness
 
-Package is **built, self-consistent, spec-verified (3x), and ready** — pending
+Package is **built, self-consistent, spec-verified (4 sessions), and ready** — pending
 server-side copy + stage test. deploy.sh + ROLLBACK.md written for the attended
 Dec 31 23:59 CT session. No live files touched; no services restarted; no nginx
 changes anywhere. dispatch-whisper was NEVER restarted by Aria.
