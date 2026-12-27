@@ -1,10 +1,10 @@
 # STATUS — harrisonfd.live frontend update package (nightly build sessions)
 
 **Sessions:** 2026-12-23 (build), 2026-12-24 (verify + fix), 2026-12-25 (re-audit),
-2026-12-26 (verify + approval retry) ·
+2026-12-26 (verify + approval retry), 2026-12-27 (re-audit + approval retry) ·
 **Target rollout:** Dec 31, 23:59 CT — ATTENDED (Spenser + Aria together)
 
-## PACKAGE COMPLETE — 10/10 files built, spec-verified (re-audited 2026-12-25)
+## PACKAGE COMPLETE — 10/10 files built, spec-verified (re-audited 2026-12-27)
 
 All files in this GitHub directory (`update-package-20261231/`):
 
@@ -33,27 +33,26 @@ All files in this GitHub directory (`update-package-20261231/`):
    PII enforced in code. Spenser extends.
 7. **sql/migrate_v4.sql** ✅ — `visitor_ips` + `correction_log`, ADDITIVE ONLY
    (no drops; legacy tables kept for history).
-8. **deploy.sh** ✅ (fixed 2026-12-24) — preflight, sources PG creds from `.env` itself,
-   timestamped backup, migration, copy, `.env` update (SHOW_TRANSCRIPTS=true +
-   VISITOR_SALT via openssl), banner-gone check, service restarts (sudo, attended),
-   smoke tests.
+8. **deploy.sh** ✅ — preflight, sources PG creds from `.env` itself, timestamped
+   backup, migration, copy, `.env` update (SHOW_TRANSCRIPTS=true + VISITOR_SALT via
+   openssl), banner-gone check, service restarts (sudo, attended), smoke tests.
 9. **ROLLBACK.md** ✅ — restore from `rollout-<TS>/` or `pre-20261231-update/`.
 10. **stage_test.sh** ✅ — staged webui on 127.0.0.1:8090 against live DB, full smoke
     suite, trap-kills instance. Never public-bound.
 
-## 2026-12-26 session
+## 2026-12-27 session
 
-- Re-read deploy.sh + stage_test.sh end-to-end — both still correct, no changes needed.
+- Re-read ALL 10 package files end-to-end — all still spec-compliant, no changes needed.
 - Live site verified via public fetch: banner up, old nav (Transmissions/Alerts/Status),
-  stats bar unchanged, transcript mask active, transmissions flowing (newest 12/26 06:39
-  CT). dispatch-webui and dispatch-whisper both active on optiplex5060. Live UNCHANGED —
-  as intended; nothing deployed, no services touched.
-- **BLOCKER persists (4th session):** every `ssh_run` to optiplex5060 fails with
-  "user did not approve (no approval dialog available)" — retried 2x tonight. `ssh_read`
-  works. Package still NOT copied into `/opt/dispatch/updates-20261231/`; stage test NOT
-  run. Email sent to Spenser with the approval batch (below).
+  stats bar unchanged (Today/Elevated/High/Alerts/All Time), transcript mask active,
+  transmissions flowing (newest 12/27 05:06 CT). dispatch-webui and dispatch-whisper
+  both active on optiplex5060 (ssh_read). Live UNCHANGED — as intended.
+- **BLOCKER persists (5th session):** every `ssh_run` to optiplex5060 fails with
+  "user did not approve (no approval dialog available)". `ssh_read` works. Package
+  still NOT copied into `/opt/dispatch/updates-20261231/`; stage test NOT run.
+  Email sent to Spenser with the approval batch (below).
 
-## REMAINING — needs optiplex5060 SSH write approval (blocked FOUR sessions)
+## REMAINING — needs optiplex5060 SSH write approval (blocked FIVE sessions)
 
 - [ ] Copy this directory's files into `/opt/dispatch/updates-20261231/`
       (or Spenser: `git clone` / manual copy from the GitHub mirror)
@@ -73,7 +72,7 @@ All files in this GitHub directory (`update-package-20261231/`):
 
 ## Rollout readiness
 
-Package is **built, self-consistent, spec-verified (4 sessions), and ready** — pending
+Package is **built, self-consistent, spec-verified (5 sessions), and ready** — pending
 server-side copy + stage test. deploy.sh + ROLLBACK.md written for the attended
 Dec 31 23:59 CT session. No live files touched; no services restarted; no nginx
 changes anywhere. dispatch-whisper was NEVER restarted by Aria.
