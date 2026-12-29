@@ -1,10 +1,11 @@
 # STATUS — harrisonfd.live frontend update package (nightly build sessions)
 
 **Sessions:** 2026-12-23 (build), 2026-12-24 (verify + fix), 2026-12-25 (re-audit),
-2026-12-26 (verify + approval retry), 2026-12-27 (re-audit + approval retry) ·
+2026-12-26 (verify + approval retry), 2026-12-27 (re-audit + approval retry),
+2026-12-29 (verify + approval retry) ·
 **Target rollout:** Dec 31, 23:59 CT — ATTENDED (Spenser + Aria together)
 
-## PACKAGE COMPLETE — 10/10 files built, spec-verified (re-audited 2026-12-27)
+## PACKAGE COMPLETE — 10/10 files built, spec-verified (re-audited 2026-12-27, unchanged since)
 
 All files in this GitHub directory (`update-package-20261231/`):
 
@@ -40,19 +41,18 @@ All files in this GitHub directory (`update-package-20261231/`):
 10. **stage_test.sh** ✅ — staged webui on 127.0.0.1:8090 against live DB, full smoke
     suite, trap-kills instance. Never public-bound.
 
-## 2026-12-27 session
+## 2026-12-29 session
 
-- Re-read ALL 10 package files end-to-end — all still spec-compliant, no changes needed.
 - Live site verified via public fetch: banner up, old nav (Transmissions/Alerts/Status),
-  stats bar unchanged (Today/Elevated/High/Alerts/All Time), transcript mask active,
-  transmissions flowing (newest 12/27 05:06 CT). dispatch-webui and dispatch-whisper
-  both active on optiplex5060 (ssh_read). Live UNCHANGED — as intended.
-- **BLOCKER persists (5th session):** every `ssh_run` to optiplex5060 fails with
-  "user did not approve (no approval dialog available)". `ssh_read` works. Package
-  still NOT copied into `/opt/dispatch/updates-20261231/`; stage test NOT run.
-  Email sent to Spenser with the approval batch (below).
+  old stats bar, transcript mask active, transmissions flowing (newest 12/29 04:50 CT).
+  dispatch-webui and dispatch-whisper both active (ssh_read). Live UNCHANGED — as intended.
+- No package file changes needed (last full audit 12/27; deploy.sh re-verified this session).
+- **BLOCKER persists (6th session):** every `ssh_run` to optiplex5060 fails with
+  "user did not approve (no approval dialog available)". `ssh_read` works fine.
+  Package still NOT copied into `/opt/dispatch/updates-20261231/`; stage test NOT run.
+  Email sent to Spenser with the approval batch + manual copy instructions (below).
 
-## REMAINING — needs optiplex5060 SSH write approval (blocked FIVE sessions)
+## REMAINING — needs optiplex5060 SSH write approval (blocked SIX sessions)
 
 - [ ] Copy this directory's files into `/opt/dispatch/updates-20261231/`
       (or Spenser: `git clone` / manual copy from the GitHub mirror)
@@ -63,8 +63,12 @@ All files in this GitHub directory (`update-package-20261231/`):
 
 ## Sudo / approval batch for Spenser
 
-1. Approve Aria SSH writes to optiplex5060 (or copy the package manually) — only
-   files under `/opt/dispatch/updates-20261231/`; no live files touched.
+1. Approve Aria SSH writes to optiplex5060 (or copy the package manually):
+   ```
+   git clone https://github.com/rotarybean/harrisonfd.live /tmp/hfd-sync
+   cp -a /tmp/hfd-sync/update-package-20261231/. /opt/dispatch/updates-20261231/
+   ```
+   Only files under `/opt/dispatch/updates-20261231/`; no live files touched.
 2. If the staging dir isn't writable by the dispatch service user:
    `sudo chown -R <dispatch-user>:<dispatch-user> /opt/dispatch/updates-20261231`
 3. At rollout (attended, deploy.sh prompts): `sudo systemctl restart dispatch-webui`
@@ -72,7 +76,7 @@ All files in this GitHub directory (`update-package-20261231/`):
 
 ## Rollout readiness
 
-Package is **built, self-consistent, spec-verified (5 sessions), and ready** — pending
+Package is **built, self-consistent, spec-verified (6 sessions), and ready** — pending
 server-side copy + stage test. deploy.sh + ROLLBACK.md written for the attended
 Dec 31 23:59 CT session. No live files touched; no services restarted; no nginx
 changes anywhere. dispatch-whisper was NEVER restarted by Aria.
