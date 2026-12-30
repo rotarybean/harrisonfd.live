@@ -2,7 +2,7 @@
 
 **Sessions:** 2026-12-23 (build), 2026-12-24 (verify + fix), 2026-12-25 (re-audit),
 2026-12-26 (verify + approval retry), 2026-12-27 (re-audit + approval retry),
-2026-12-29 (verify + approval retry) ·
+2026-12-29 (verify + approval retry), 2026-12-30 (verify + approval retry) ·
 **Target rollout:** Dec 31, 23:59 CT — ATTENDED (Spenser + Aria together)
 
 ## PACKAGE COMPLETE — 10/10 files built, spec-verified (re-audited 2026-12-27, unchanged since)
@@ -41,18 +41,19 @@ All files in this GitHub directory (`update-package-20261231/`):
 10. **stage_test.sh** ✅ — staged webui on 127.0.0.1:8090 against live DB, full smoke
     suite, trap-kills instance. Never public-bound.
 
-## 2026-12-29 session
+## 2026-12-30 session (rollout is TOMORROW, 23:59 CT)
 
 - Live site verified via public fetch: banner up, old nav (Transmissions/Alerts/Status),
-  old stats bar, transcript mask active, transmissions flowing (newest 12/29 04:50 CT).
-  dispatch-webui and dispatch-whisper both active (ssh_read). Live UNCHANGED — as intended.
-- No package file changes needed (last full audit 12/27; deploy.sh re-verified this session).
-- **BLOCKER persists (6th session):** every `ssh_run` to optiplex5060 fails with
+  old stats bar (Today/Elevated/High/Alerts/All Time), transcript mask active,
+  transmissions flowing (newest 12/30 03:25 CT). dispatch-webui and dispatch-whisper
+  both active (ssh_read). Live UNCHANGED — as intended.
+- No package file changes needed (last full audit 12/27).
+- **BLOCKER persists (7th session):** every `ssh_run` to optiplex5060 fails with
   "user did not approve (no approval dialog available)". `ssh_read` works fine.
   Package still NOT copied into `/opt/dispatch/updates-20261231/`; stage test NOT run.
-  Email sent to Spenser with the approval batch + manual copy instructions (below).
+  Email sent to Spenser with the approval batch + urgency note (below).
 
-## REMAINING — needs optiplex5060 SSH write approval (blocked SIX sessions)
+## REMAINING — needs optiplex5060 SSH write approval (blocked SEVEN sessions)
 
 - [ ] Copy this directory's files into `/opt/dispatch/updates-20261231/`
       (or Spenser: `git clone` / manual copy from the GitHub mirror)
@@ -76,7 +77,7 @@ All files in this GitHub directory (`update-package-20261231/`):
 
 ## Rollout readiness
 
-Package is **built, self-consistent, spec-verified (6 sessions), and ready** — pending
+Package is **built, self-consistent, spec-verified (7 sessions), and ready** — pending
 server-side copy + stage test. deploy.sh + ROLLBACK.md written for the attended
 Dec 31 23:59 CT session. No live files touched; no services restarted; no nginx
 changes anywhere. dispatch-whisper was NEVER restarted by Aria.
