@@ -212,8 +212,6 @@ def inject_globals():
         visitors = {
             "today": query(
                 "SELECT COUNT(*) FROM visitor_ips WHERE visit_date = %s",
-                (today_cdt(),))["count"] if False else query(
-                "SELECT COUNT(*) FROM visitor_ips WHERE visit_date = %s",
                 (today_cdt(),))[0]["count"],
             "total": query("SELECT COUNT(DISTINCT ip_hash) FROM visitor_ips")[0]["count"],
         }
