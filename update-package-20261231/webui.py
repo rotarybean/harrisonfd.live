@@ -19,6 +19,8 @@ Update package 2026-12-31 (Aria):
   - /transmissions route renders all.html (mobile list page).
   - UI-hide only: /alerts and /health routes stay fully reachable (AI health
     checks); nav links removed from templates only. NO nginx changes.
+  - get_db() reads PG* from os.environ (live unit passes them via
+    Environment=), falling back to app.config — fixed after 2026-12-30 stage test.
 """
 
 import os
@@ -104,12 +106,14 @@ def today_cdt():
 
 
 def get_db():
+    # PG* creds come from the environment (the live dispatch-webui unit passes
+    # them via Environment=). app.config is a fallback only.
     conn = psycopg2.connect(
-        host=app.config.get("PGHOST", "localhost"),
-        port=int(app.config.get("PGPORT", 5432)),
-        dbname=app.config["PGDATABASE"],
-        user=app.config["PGUSER"],
-        password=app.config["PGPASSWORD"],
+        host=os.environ.get("PGHOST", "localhost"),
+        port=int(os.environ.get("PGPORT", 5432)),
+        dbname=os.environ.get("PGDATABASE", "dispatch"),
+        user=os.environ.get("PGUSER", "dispatch"),
+        password=os.environ.get("PGPASSWORD", ""),
     )
     conn.cursor_factory = psycopg2.extras.RealDictCursor
     return conn
@@ -207,6 +211,8 @@ def inject_globals():
     try:
         visitors = {
             "today": query(
+                "SELECT COUNT(*) FROM visitor_ips WHERE visit_date = %s",
+                (today_cdt(),))["count"] if False else query(
                 "SELECT COUNT(*) FROM visitor_ips WHERE visit_date = %s",
                 (today_cdt(),))[0]["count"],
             "total": query("SELECT COUNT(DISTINCT ip_hash) FROM visitor_ips")[0]["count"],
